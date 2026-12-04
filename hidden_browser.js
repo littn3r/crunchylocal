@@ -13,7 +13,7 @@ let activePartition = '';
 
 async function handle(job) {
   if (!job || typeof job.id !== 'string' || !job.cookie || !job.script || !job.options) {
-    throw new Error('Некорректный запрос к скрытому браузеру.');
+    throw new Error('Invalid background browser request.');
   }
   const partition = 'crunchy-local-' + crypto.createHash('sha256').update(String(job.options.deviceId)).digest('hex').slice(0, 24);
   const browserSession = session.fromPartition(partition);
@@ -70,7 +70,7 @@ async function remoteLogin(job) {
   }
   if (job.action === 'login_start') {
     if (entry) { entry.window.destroy(); logins.delete(job.owner); }
-    if (logins.size >= 3) throw Error('Сейчас открыты другие окна входа. Попробуйте через несколько минут.');
+    if (logins.size >= 3) throw Error('Other sign-in windows are currently open. Try again in a few minutes.');
     const partition = 'login-' + crypto.randomUUID();
     const browserSession = session.fromPartition(partition);
     const loginWindow = new BrowserWindow({show:false,width:390,height:680,useContentSize:true,paintWhenInitiallyHidden:true,
@@ -81,10 +81,10 @@ async function remoteLogin(job) {
     entry = {window:loginWindow,session:browserSession,created:now,expires:now+300000,error:''};
     logins.set(job.owner,entry);
     // Allow the UI to poll even while the official login page is loading.
-    loginWindow.loadURL('https://www.crunchyroll.com/login').catch(() => {entry.error='Не удалось загрузить официальный вход Crunchyroll.';});
+    loginWindow.loadURL('https://www.crunchyroll.com/login').catch(() => {entry.error='Could not load official Crunchyroll sign-in.';});
     return {status:'waiting'};
   }
-  if (!entry) throw Error('Время входа истекло. Откройте окно входа заново.');
+  if (!entry) throw Error('Sign-in expired. Open sign-in again.');
   const web = entry.window.webContents;
   const action = job.input || {};
   if (job.action === 'login_input') {
@@ -98,7 +98,7 @@ async function remoteLogin(job) {
     } else if (action.type === 'credentials') {
       if (typeof action.email !== 'string' || typeof action.password !== 'string' ||
           !action.email || action.email.length > 320 || !action.password || action.password.length > 1024 ||
-          !trustedLoginURL(web.getURL())) throw Error('Некорректные данные формы входа.');
+          !trustedLoginURL(web.getURL())) throw Error('Invalid sign-in form data.');
       const filled = await web.executeJavaScript(`(() => {
         const values = ${JSON.stringify({email:action.email,password:action.password})};
         const visible = element => element && element.getClientRects().length && !element.disabled;
@@ -115,7 +115,7 @@ async function remoteLogin(job) {
         }
         return true;
       })()`);
-      if (!filled) throw Error('Официальная страница пока не готова. Откройте окно проверки и дождитесь загрузки.');
+      if (!filled) throw Error('The official page is not ready. Open verification and wait for it to load.');
       // Run in a separate task so controlled inputs can render their new state.
       const submitted = await web.executeJavaScript(`(() => {
         const password = [...document.querySelectorAll('input[type=password]')].find(e=>e.getClientRects().length);
@@ -126,13 +126,13 @@ async function remoteLogin(job) {
         if (!button) return false;
         button.click();return true;
       })()`);
-      if (!submitted) throw Error('Кнопка входа недоступна. Откройте окно проверки.');
+      if (!submitted) throw Error('The sign-in button is unavailable. Open verification.');
       entry.submitted = Date.now();
     } else if (action.type === 'key' && ['Backspace','Enter','Tab','ArrowLeft','ArrowRight'].includes(action.key)) {
       web.sendInputEvent({type:'keyDown',keyCode:action.key});web.sendInputEvent({type:'keyUp',keyCode:action.key});
     } else if (action.type === 'scroll') {
       web.sendInputEvent({type:'mouseWheel',x:195,y:340,deltaX:0,deltaY:Math.max(-500,Math.min(500,Number(action.delta)||0))});
-    } else throw Error('Неподдерживаемое действие входа.');
+    } else throw Error('Unsupported sign-in action.');
     return {status:'waiting'};
   }
   const cookies = await entry.session.cookies.get({url:'https://www.crunchyroll.com/',name:'etp_rt'});

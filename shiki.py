@@ -4,6 +4,7 @@ import json
 import os
 import re
 import secrets
+import sys
 import threading
 import time
 import unicodedata
@@ -30,6 +31,9 @@ CATALOG_SEASONS = {}
 CATALOG_SEASONS_LOCK = threading.RLock()
 ANIME_POSTERS = {}
 ANIME_POSTERS_LOCK = threading.RLock()
+DISK_CACHE_LOCK = threading.RLock()
+DISK_CACHE_LOADED = False
+DISK_CACHE_SAVED_AT = 0.0
 
 STATUSES = {"planned", "watching", "rewatching", "completed", "on_hold", "dropped"}
 
@@ -78,12 +82,13 @@ class ShikimoriBridge:
         self.rate_cache = user_caches.setdefault("rates", {}) if user_caches is not None else {}
         self.list_cache = user_caches.setdefault("lists", {}) if user_caches is not None else {}
         self.rating_cache = SHIKI_SCORES
+        self._load_disk_cache()
         self.mal_rating_cache = {}
         self.season_cache = {}
 
     def _provider(self, provider):
         if provider not in HOSTS:
-            raise RuntimeError("Неизвестный адрес Shikimori.")
+            raise RuntimeError("Unknown Shikimori address.")
         return provider
 
     def _host(self, provider):
@@ -96,15 +101,15 @@ class ShikimoriBridge:
         for _ in range(3):
             response = requests.request(method, self._host(provider) + path, allow_redirects=False, **kwargs)
             if response.headers.get("cf-mitigated") == "challenge":
-                raise RuntimeError("Cloudflare блокирует запросы плеера к Shikimori. Попробуйте позже или используйте другую сеть для сервера плеера.")
+                raise RuntimeError("Cloudflare is blocking the player's requests to Shikimori. Try again later or use another network for the player server.")
             if response.status_code not in (301, 302, 303, 307, 308):
                 return response
             target = urlsplit(urljoin(self._host(provider) + path, response.headers.get("Location", "")))
             host = "https://" + target.netloc
             if provider != "rip" or target.scheme != "https" or host not in RIP_HOSTS or target.path != urlsplit(path).path or target.query != urlsplit(path).query:
-                raise RuntimeError("Shikimori перенаправил запрос на неподдерживаемый адрес.")
+                raise RuntimeError("Shikimori redirected the request to an unsupported address.")
             self.accounts[provider]["host"] = host
-        raise RuntimeError("Слишком много перенаправлений Shikimori.")
+        raise RuntimeError("Too many Shikimori redirects.")
 
     @staticmethod
     def _title_key(title):
@@ -173,8 +178,13 @@ class ShikimoriBridge:
                 if local:candidates[local['id']]=local
         index={}
         loaded={}
+        multi_season=[local for local in candidates.values() if int(local.get('seasons') or 1)>1]
+        if self.season_loader and len(multi_season)>1:
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                for local,seasons in zip(multi_season,pool.map(self._catalog_seasons,multi_season)):
+                    loaded[local['id']]=seasons
         for local in candidates.values():
-            seasons=self._catalog_seasons(local) if int(local.get('seasons') or 1)>1 else []
+            seasons=loaded[local['id']] if local['id'] in loaded else (self._catalog_seasons(local) if int(local.get('seasons') or 1)>1 else [])
             loaded[local['id']]=seasons
             for season in seasons:
                 title=season['title'];number=season.get('season_number') or season.get('season_sequence_number')
@@ -216,7 +226,7 @@ class ShikimoriBridge:
                     for provider, account in self.accounts.items()}
 
     def configure(self, provider, client_id, client_secret):
-        raise RuntimeError("Данные OAuth-приложения задаются владельцем сервера.")
+        raise RuntimeError("The server owner configures OAuth application credentials.")
 
     def disconnect(self, provider):
         provider = self._provider(provider)
@@ -241,7 +251,7 @@ class ShikimoriBridge:
         except RuntimeError:
             raise
         except Exception:
-            raise RuntimeError("Shikimori сейчас недоступен. Повторите попытку позже.") from None
+            raise RuntimeError("Shikimori is unavailable. Try again later.") from None
         if response.status_code == 401 and auth:
             with self.lock:
                 self.accounts[provider]["expires_at"] = 0
@@ -250,15 +260,15 @@ class ShikimoriBridge:
                                         json=data, timeout=25)
         if response.status_code >= 400:
             if response.status_code == 429:
-                raise RuntimeError("Shikimori временно ограничил запросы. Подождите минуту.")
-            raise RuntimeError("Shikimori вернул ошибку HTTP %s." % response.status_code)
+                raise RuntimeError("Shikimori temporarily limited requests. Wait a minute.")
+            raise RuntimeError("Shikimori returned HTTP error %s." % response.status_code)
         return response.json() if response.content else {}
 
     def _access(self, provider):
         with self.lock:
             account = self.accounts[provider]
             if not account.get("refresh_token"):
-                raise RuntimeError("Подключите список Shikimori в настройках.")
+                raise RuntimeError("Connect your Shikimori list in settings.")
             if account.get("access_token") and account.get("expires_at", 0) > time.time() + 60:
                 return account["access_token"]
             client_id, client_secret = self._credentials(provider)
@@ -271,9 +281,9 @@ class ShikimoriBridge:
             except RuntimeError:
                 raise
             except Exception:
-                raise RuntimeError("Не удалось обновить вход в Shikimori.") from None
+                raise RuntimeError("Could not refresh your Shikimori session.") from None
             if response.status_code != 200:
-                raise RuntimeError("Сессия Shikimori истекла. Подключите список повторно.")
+                raise RuntimeError("Your Shikimori session expired. Connect your list again.")
             result = response.json()
             account["access_token"] = result["access_token"]
             account["refresh_token"] = result.get("refresh_token", account["refresh_token"])
@@ -285,13 +295,13 @@ class ShikimoriBridge:
         provider = self._provider(provider)
         if domain is not None:
             if provider != "rip" or domain not in RIP_HOSTS:
-                raise RuntimeError("Неизвестное зеркало Shikimori.")
+                raise RuntimeError("Unknown Shikimori mirror.")
             self.accounts[provider]["host"] = domain
         with self.lock:
             account = self.accounts[provider]
             client_id, client_secret = self._credentials(provider)
             if not client_id or not client_secret:
-                raise RuntimeError("OAuth-приложение для этого адреса Shikimori не настроено.")
+                raise RuntimeError("The OAuth application for this Shikimori address is not configured.")
             state = secrets.token_urlsafe(32)
             self.oauth_states[state] = (provider, redirect, time.time() + 600, owner_sid, self._host(provider))
             account.pop("error", None)
@@ -303,13 +313,13 @@ class ShikimoriBridge:
         with self.lock:
             pending = self.oauth_states.get(state)
             if not pending or pending[2] < time.time() or pending[3] != owner_sid:
-                raise RuntimeError("Время входа в Shikimori истекло. Начните заново.")
+                raise RuntimeError("Shikimori sign-in expired. Start again.")
             self.oauth_states.pop(state, None)
         provider, redirect = pending[:2]
         if len(pending) > 4 and provider == "rip":
             self.accounts[provider]["host"] = pending[4]
         if error or not code:
-            self.accounts[provider]["error"] = "Доступ к списку не был разрешён."
+            self.accounts[provider]["error"] = "Access to your list was not granted."
             return provider
         with self.lock:
             account = self.accounts[provider]
@@ -321,7 +331,7 @@ class ShikimoriBridge:
             response = self._http(provider, "POST", "/oauth/token",
                                      headers={"User-Agent": USER_AGENT}, data=payload, timeout=25)
             if response.status_code != 200:
-                raise RuntimeError("Shikimori отклонил код входа. Проверьте Redirect URI в настройках OAuth-приложения.")
+                raise RuntimeError("Shikimori rejected the sign-in code. Check the Redirect URI in your OAuth application settings.")
             token = response.json()
             with self.lock:
                 account["access_token"] = token["access_token"]
@@ -349,13 +359,13 @@ class ShikimoriBridge:
             cached = self.rate_cache.get(provider)
             user_id = self.accounts[provider].get("user_id")
         if not user_id:
-            raise RuntimeError("Подключите список Shikimori.")
+            raise RuntimeError("Connect your Shikimori list.")
         if cached and not force and cached[0] > time.time():
             return cached[1]
         rates = self._request(provider, "GET", "/api/v2/user_rates?" + urlencode({
             "user_id": user_id, "target_type": "Anime"}), auth=True)
         if not isinstance(rates, list):
-            raise RuntimeError("Shikimori вернул неожиданный формат списка.")
+            raise RuntimeError("Shikimori returned an unexpected list format.")
         rates = [rate for rate in rates if rate.get("target_type") == "Anime"]
         with self.lock:
             self.rate_cache[provider] = (time.time() + 300, rates)
@@ -363,7 +373,7 @@ class ShikimoriBridge:
 
     def rate(self, provider, mal_id):
         if mal_id <= 0:
-            raise RuntimeError("Некорректный ID аниме.")
+            raise RuntimeError("Invalid anime ID.")
         return next((rate for rate in self._rates(provider) if int(rate.get("target_id") or 0) == mal_id), None)
 
     def list(self, provider, force=False):
@@ -393,11 +403,15 @@ class ShikimoriBridge:
                           "season_id":match.get('season_id'),"season_title":match.get('season_title'),
                           "english_title": matched_title,
                           "title_en": remote.get("english") or remote.get("name") or (local or {}).get("title") or "Anime %s" % mal_id,
-                          "title": remote.get("russian") or (local or {}).get("title") or remote.get("name") or "Аниме %s" % mal_id,
+                          "title": remote.get("russian") or (local or {}).get("title") or remote.get("name") or "Anime %s" % mal_id,
                           "poster": poster,
                           "poster_fallback": poster_fallback if poster_fallback != poster else "",
                           "catalog_poster": poster_data.get('malUrl') or '',
                           "year": (local or {}).get("year"), "total_episodes": remote.get("episodes") or (local or {}).get("episodes"),
+                          "episodes_aired": int(remote.get("episodesAired") or 0),
+                          "anime_status": remote.get("status") or "",
+                          "kind": remote.get("kind") or "",
+                          "rewatches": int(rate.get("rewatches") or 0),
                           "mal_score": remote.get("score"), "rate": rate,
                           "url": (remote.get("url") if str(remote.get("url") or "").startswith("https://")
                                   else self._host(provider) + (remote.get("url") or "/animes/%s" % mal_id))})
@@ -422,91 +436,198 @@ class ShikimoriBridge:
                         urls[field] = url
                 RIP_POSTERS[int(anime['id'])] = (now + 86400, urls)
 
+    def _disk_cache_path(self):
+        if "unittest" in sys.modules:
+            return None
+        base = os.environ.get("CRUNCHY_LOCAL_CATALOG_DIR")
+        directory = Path(base) if base else (self.root / ".local")
+        return directory / "shiki_metadata_cache.json"
+
+    def _load_disk_cache(self):
+        global DISK_CACHE_LOADED
+        with DISK_CACHE_LOCK:
+            if DISK_CACHE_LOADED:
+                return
+            DISK_CACHE_LOADED = True
+            path = self._disk_cache_path()
+            if not path or not path.exists():
+                return
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return
+            now = time.time()
+            with ANIME_DETAILS_LOCK:
+                for key, entry in (payload.get("details") or {}).items():
+                    if isinstance(entry, list) and len(entry) == 2 and entry[0] > now and ":" in key:
+                        prov, aid = key.split(":", 1)
+                        try:
+                            ANIME_DETAILS.setdefault((prov, int(aid)), (float(entry[0]), entry[1]))
+                        except (TypeError, ValueError):
+                            pass
+            with ANIME_POSTERS_LOCK:
+                for key, entry in (payload.get("posters") or {}).items():
+                    if isinstance(entry, list) and len(entry) == 2 and entry[0] > now:
+                        try:
+                            ANIME_POSTERS.setdefault(int(key), (float(entry[0]), entry[1]))
+                        except (TypeError, ValueError):
+                            pass
+            with RIP_POSTERS_LOCK:
+                for key, entry in (payload.get("rip_posters") or {}).items():
+                    if isinstance(entry, list) and len(entry) == 2 and entry[0] > now:
+                        try:
+                            RIP_POSTERS.setdefault(int(key), (float(entry[0]), entry[1]))
+                        except (TypeError, ValueError):
+                            pass
+
+    def _save_disk_cache(self, force=False):
+        global DISK_CACHE_SAVED_AT
+        path = self._disk_cache_path()
+        if not path:
+            return
+        with DISK_CACHE_LOCK:
+            now = time.time()
+            if not force and now - DISK_CACHE_SAVED_AT < 10:
+                return
+            DISK_CACHE_SAVED_AT = now
+            with ANIME_DETAILS_LOCK:
+                details = {f"{p}:{i}": [exp, val] for (p, i), (exp, val) in ANIME_DETAILS.items() if exp > now and val}
+            with ANIME_POSTERS_LOCK:
+                posters = {str(i): [exp, val] for i, (exp, val) in ANIME_POSTERS.items() if exp > now and val.get("originalUrl")}
+            with RIP_POSTERS_LOCK:
+                rip_posters = {str(i): [exp, val] for i, (exp, val) in RIP_POSTERS.items() if exp > now and val}
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(json.dumps({"details": details, "posters": posters, "rip_posters": rip_posters}, ensure_ascii=False), encoding="utf-8")
+                os.replace(tmp, path)
+            except OSError:
+                pass
+
     def _anime_details(self, provider, ids):
         """Cache public metadata separately from private ratings and statuses."""
+        now = time.time()
         with ANIME_DETAILS_LOCK:
-            now = time.time()
             pending = list(dict.fromkeys(value for value in ids if ANIME_DETAILS.get((provider, value), (0, {}))[0] < now))
-            for start in range(0, len(pending), 50):
-                batch = pending[start:start + 50]
-                query = '{ animes(ids: "%s", limit: %s) { id name russian english synonyms score episodes url poster { originalUrl mainUrl } } }' % (
+        if pending:
+            batches = [pending[start:start + 50] for start in range(0, len(pending), 50)]
+            def fetch_batch(batch):
+                query = '{ animes(ids: "%s", limit: %s) { id name russian english synonyms score episodes episodesAired status kind url poster { originalUrl mainUrl } } }' % (
                     ','.join(map(str, batch)), len(batch))
                 try:
                     response = self._request(provider, 'POST', '/api/graphql', data={'query': query})
                     if response.get('errors'):
+                        return batch, None
+                    return batch, response.get('data', {}).get('animes', [])
+                except (RuntimeError, ValueError, KeyError):
+                    return batch, None
+            if len(batches) > 1:
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    results = list(pool.map(fetch_batch, batches))
+            else:
+                results = [fetch_batch(batches[0])]
+            fetched_any = False
+            with ANIME_DETAILS_LOCK:
+                now = time.time()
+                for batch, animes in results:
+                    if animes is None:
                         continue
-                    animes = response.get('data', {}).get('animes', [])
+                    fetched_any = True
                     for anime in animes:
-                        ANIME_DETAILS[(provider, int(anime['id']))] = (now + 3600, anime)
+                        ttl = 7 * 86400 if anime.get('status') == 'released' else 3600
+                        ANIME_DETAILS[(provider, int(anime['id']))] = (now + ttl, anime)
                     returned = {int(anime['id']) for anime in animes}
                     for value in batch:
                         if value not in returned:
                             ANIME_DETAILS[(provider, value)] = (now + 600, {})
                     if provider == 'rip':
                         self._store_rip_posters(animes)
-                except (RuntimeError, ValueError, KeyError):
-                    continue
-                if start + 50 < len(pending):
-                    time.sleep(0.25)
-            if len(ANIME_DETAILS) > 20000:
-                for key in list(ANIME_DETAILS):
-                    if ANIME_DETAILS[key][0] < now:
-                        ANIME_DETAILS.pop(key, None)
+                if len(ANIME_DETAILS) > 20000:
+                    for key in list(ANIME_DETAILS):
+                        if ANIME_DETAILS[key][0] < now:
+                            ANIME_DETAILS.pop(key, None)
+            if fetched_any:
+                self._save_disk_cache()
+        with ANIME_DETAILS_LOCK:
             return {value: dict(ANIME_DETAILS.get((provider, value), (0, {}))[1]) for value in ids}
 
     def _rip_posters(self, ids, force=False):
         """Public RIP artwork, independent of the user's list/OAuth provider."""
         ids = list(dict.fromkeys(int(value) for value in ids if int(value) > 0))
+        now = time.time()
         with RIP_POSTERS_LOCK:
-            now = time.time()
             pending = [value for value in ids if force or RIP_POSTERS.get(value, (0, {}))[0] < now]
-            for start in range(0, len(pending), 50):
-                batch = pending[start:start + 50]
+        if pending:
+            batches = [pending[start:start + 50] for start in range(0, len(pending), 50)]
+            def fetch_batch(batch):
                 query = '{ animes(ids: "%s", limit: %s) { id poster { originalUrl mainUrl } } }' % (
                     ','.join(map(str, batch)), len(batch))
                 try:
                     response = self._http('rip', 'POST', '/api/graphql', json={'query': query},
                                           headers={'User-Agent': USER_AGENT}, timeout=20)
                     if response.status_code != 200:
-                        continue
+                        return batch, None
                     data = response.json()
                     if data.get('errors'):
+                        return batch, None
+                    return batch, data.get('data', {}).get('animes', [])
+                except (RuntimeError, ValueError, KeyError, requests.RequestsError):
+                    return batch, None
+            if len(batches) > 1:
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    results = list(pool.map(fetch_batch, batches))
+            else:
+                results = [fetch_batch(batches[0])]
+            fetched_any = False
+            with RIP_POSTERS_LOCK:
+                now = time.time()
+                for batch, animes in results:
+                    if animes is None:
                         continue
-                    animes = data.get('data', {}).get('animes', [])
+                    fetched_any = True
                     self._store_rip_posters(animes)
                     returned = {int(anime['id']) for anime in animes}
                     for value in batch:
                         if value not in returned:
                             RIP_POSTERS[value] = (now + 600, {})
-                except (RuntimeError, ValueError, KeyError, requests.RequestsError):
-                    continue
-                if start + 50 < len(pending):
-                    time.sleep(0.25)
-            if len(RIP_POSTERS) > 10000:
-                for value in list(RIP_POSTERS):
-                    if RIP_POSTERS[value][0] < now:
-                        RIP_POSTERS.pop(value, None)
+                if len(RIP_POSTERS) > 10000:
+                    for value in list(RIP_POSTERS):
+                        if RIP_POSTERS[value][0] < now:
+                            RIP_POSTERS.pop(value, None)
+            if fetched_any:
+                self._save_disk_cache()
+        with RIP_POSTERS_LOCK:
             return {value: dict(RIP_POSTERS.get(value, (0, {}))[1]) for value in ids}
 
-    def anime_posters(self, ids, mal_pictures=None):
+    def anime_posters(self, ids, mal_pictures=None, prefer_mal=False):
         """Season-specific public artwork: IO, RIP, then MAL, including unlisted anime."""
         ids=list(dict.fromkeys(int(i) for i in ids if 0<int(i)<=9999999))
         with ANIME_POSTERS_LOCK:
             pending=[i for i in ids if ANIME_POSTERS.get(i,(0,{}))[0]<time.time()]
         if pending:
-            details=self._anime_details('one',pending)
             artwork={}
-            for i in pending:
-                poster=(details.get(i) or {}).get('poster') or {}
-                artwork[i]={k:image_url(poster.get(k),HOSTS['one']) for k in ('originalUrl','mainUrl')}
-            missing=[i for i in pending if not any(artwork[i].values())]
-            if missing:
-                for i,p in self._rip_posters(missing).items():
-                    for k in ('originalUrl','mainUrl'):
-                        source=image_url(p.get(k),HOSTS['rip'])
-                        if source:artwork[i][k]=source
+            need_shiki=[]
+            if prefer_mal and mal_pictures:
+                for i in pending:
+                    source=mal_image(mal_pictures.get(i),'anime')
+                    if source:artwork[i]={'originalUrl':source,'malUrl':source}
+                    else:need_shiki.append(i)
+            else:
+                need_shiki=pending
+            if need_shiki:
+                details=self._anime_details('one',need_shiki)
+                for i in need_shiki:
+                    poster=(details.get(i) or {}).get('poster') or {}
+                    artwork[i]={k:image_url(poster.get(k),HOSTS['one']) for k in ('originalUrl','mainUrl')}
+                missing=[i for i in need_shiki if not any(artwork[i].values())]
+                if missing:
+                    for i,p in self._rip_posters(missing).items():
+                        for k in ('originalUrl','mainUrl'):
+                            source=image_url(p.get(k),HOSTS['rip'])
+                            if source:artwork[i][k]=source
             missing=[]
             for i in pending:
+                if i not in artwork:artwork[i]={}
                 source=mal_image((mal_pictures or {}).get(i),'anime')
                 if source:artwork[i]['malUrl']=source
                 if not any(artwork[i].values()):missing.append(i)
@@ -517,14 +638,15 @@ class ShikimoriBridge:
                     return i,mal_image(picture.get('large') or picture.get('medium') or jpg.get('large_image_url') or jpg.get('image_url'),'anime')
                 except Exception:return i,''
             if missing:
-                with ThreadPoolExecutor(max_workers=4) as pool:
-                    for i,source in pool.map(from_mal,missing):
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    for i,source in pool.map(from_mal,missing[:25]):
                         if source:artwork[i]['malUrl']=source
             with ANIME_POSTERS_LOCK:
                 for i,p in artwork.items():
                     if not p.get('originalUrl'):p['originalUrl']=p.get('mainUrl') or p.get('malUrl') or ''
                     if len(ANIME_POSTERS)>=10000:ANIME_POSTERS.pop(next(iter(ANIME_POSTERS)))
                     ANIME_POSTERS[i]=(time.time()+(86400 if p['originalUrl'] else 300),p)
+            self._save_disk_cache()
         with ANIME_POSTERS_LOCK:
             return {i:dict(ANIME_POSTERS.get(i,(0,{}))[1]) for i in ids}
 
@@ -541,7 +663,7 @@ class ShikimoriBridge:
         provider='one'
         results = self._request(provider, "GET", "/api/animes?" + urlencode({"search": title, "limit": 15}))
         if not isinstance(results, list):
-            raise RuntimeError("Shikimori вернул неожиданный ответ поиска.")
+            raise RuntimeError("Shikimori returned an unexpected search response.")
         ids = [int(item["id"]) for item in results if item.get("id")]
         english = {}
         if ids:
@@ -582,24 +704,24 @@ class ShikimoriBridge:
     def update_rate(self, provider, mal_id, fields):
         provider = self._provider(provider)
         if mal_id <= 0 or mal_id > 9999999:
-            raise RuntimeError("Некорректный ID аниме.")
+            raise RuntimeError("Invalid anime ID.")
         allowed = {}
         if "episodes" in fields:
             episodes = int(fields["episodes"])
             if not 0 <= episodes <= 10000:
-                raise RuntimeError("Некорректное число серий.")
+                raise RuntimeError("Invalid episode count.")
             allowed["episodes"] = episodes
         if "score" in fields:
             score = int(fields["score"])
             if not 0 <= score <= 10:
-                raise RuntimeError("Оценка должна быть от 0 до 10.")
+                raise RuntimeError("The rating must be between 0 and 10.")
             allowed["score"] = score
         if "status" in fields:
             if fields["status"] not in STATUSES:
-                raise RuntimeError("Некорректный статус просмотра.")
+                raise RuntimeError("Invalid watch status.")
             allowed["status"] = fields["status"]
         if not allowed:
-            raise RuntimeError("Нет изменений для синхронизации.")
+            raise RuntimeError("No changes to sync.")
         current = self.rate(provider, mal_id)
         if current:
             result = self._request(provider, "PATCH", "/api/v2/user_rates/%s" % current["id"],
@@ -619,7 +741,7 @@ class ShikimoriBridge:
     def public_anime(self, mal_id, provider=None):
         """Public Russian metadata can fall back to IO without forwarding OAuth."""
         if not 0 < mal_id <= 9999999:
-            raise RuntimeError("Некорректный ID аниме.")
+            raise RuntimeError("Invalid anime ID.")
         providers = (self._provider(provider),) if provider else ("rip", "one")
         key = (provider, mal_id) if provider else mal_id
         with PUBLIC_ANIME_LOCK:
@@ -648,7 +770,7 @@ class ShikimoriBridge:
         self._provider(provider)
         provider = "one"
         if mal_id <= 0 or mal_id > 9999999:
-            raise RuntimeError("Некорректный ID аниме.")
+            raise RuntimeError("Invalid anime ID.")
         key = ("io-user-mean", mal_id)
         with SHIKI_SCORES_LOCK:
             cached = self.rating_cache.get(key)

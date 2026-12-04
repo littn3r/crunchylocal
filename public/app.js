@@ -10,6 +10,7 @@ const state = {
   sort: 'popular', offset: 0, total: 0, pageSize: 36, featured: null, featuredItems: [], featuredIndex: 0, featuredTimer: null, currentSeason: null,
   shikiStatus: { one: {}, rip: {}, mal: {} }, shikiItems: { one: null, rip: null, mal: null },
   provider: ['one','rip','mal'].includes(localStorage.getItem('shiki-provider')) ? localStorage.getItem('shiki-provider') : 'one',
+  listViewMode: localStorage.getItem('list-view-mode') === 'list' ? 'list' : 'grid',
   listFilter: '', shikiTarget: 0, forcedShikiId: 0, forcedShikiTitle: '', currentRate: null, watchedKey: '', shikiRenderSeq: 0,
   seasonMatch: null, seasonRatingId: 0,
   crunchyRating: null, ratingsSeq: 0,
@@ -28,13 +29,13 @@ const video = $('video');
 $('subtitle-size').value = String(state.subtitleScale);
 $('subtitle-size-summary').textContent = `${Math.round(state.subtitleScale * 100)}%`;
 $('subtitle-position').value = String(state.subtitlePosition);
-$('sidebar-address').textContent = I18n.t("Локальный плеер · {0}",location.hostname);
+$('sidebar-address').textContent = I18n.t("Local player · {0}",location.hostname);
 const providerLabel = (provider) => provider === 'mal' ? 'MyAnimeList' : provider === 'rip' ? new URL(state.shikiStatus.rip?.host || 'https://shikimori.rip').hostname : 'shikimori.io';
 const providerHost = (provider) => provider === 'mal' ? 'https://myanimelist.net' : provider === 'rip' ? (state.shikiStatus.rip?.host || 'https://shikimori.rip') : 'https://shikimori.io';
 const seasonMapKey = (provider, seriesId, seasonId) => `shiki-season:${provider}:${seriesId}:${seasonId}`;
 const currentSeasonRecord = () => state.seasons.find((season) => season.id === state.currentSeason);
 function seasonLabel(season, index = 0) {
-  const base = state.series?.title?.trim() || I18n.t("Аниме");
+  const base = state.series?.title?.trim() || I18n.t("Anime");
   if (!season) return base;
   const title = season?.title?.trim() || '';
   const generic = /^(?:season|сезон)\s*(\d+)$/i.exec(title);
@@ -43,7 +44,7 @@ function seasonLabel(season, index = 0) {
   const compact = (value) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
   const numberedBase = compact(title) === compact(base + number);
   if (!title || generic || numberedBase || repeated || (state.seasons.length > 1 && title.toLowerCase() === base.toLowerCase())) {
-    return I18n.t("{0} · Сезон {1}",base,number);
+    return I18n.t("{0} · Season {1}",base,number);
   }
   return title;
 }
@@ -84,18 +85,18 @@ function updateSeasonPresentation() {
   const title = currentSeasonTitle();
   const number = episodeNumber();
   $('series-title').textContent = state.episode
-    ? I18n.t("Серия {0}{1}",number || '—',state.episode.title ? ` — ${state.episode.title}` : '') : title;
+    ? I18n.t("Episode {0}{1}",number || '—',state.episode.title ? ` — ${state.episode.title}` : '') : title;
   $('watch-season-name').textContent = title;
   setPoster($('watch-season-poster'), currentSeasonPoster(), series.poster || series.wide || '');
-  $('watch-season-poster').alt = I18n.t("Обложка сезона «{0}»",title);
+  $('watch-season-poster').alt = I18n.t("Season cover for “{0}”",title);
   const count = state.episodes.length || season?.number_of_episodes || 0;
-  $('series-meta').textContent = [series.year, count ? I18n.t("{0} серий",count) : '', series.age_rating ? ageLabel(series.age_rating) : ''].filter(Boolean).join(' · ');
+  $('series-meta').textContent = [series.year, count ? I18n.t("{0} episodes",count) : '', series.age_rating ? ageLabel(series.age_rating) : ''].filter(Boolean).join(' · ');
   $('season-page-title').textContent = title;
   setPoster($('season-page-poster'), currentSeasonPoster(), series.poster || series.wide || '');
-  $('season-page-poster').alt = I18n.t("Обложка сезона «{0}»",title);
-  $('season-page-meta').textContent = [series.title !== title ? series.title : '', series.year, count ? I18n.t("{0} серий",count) : '', series.age_rating ? ageLabel(series.age_rating) : ''].filter(Boolean).join(' · ');
+  $('season-page-poster').alt = I18n.t("Season cover for “{0}”",title);
+  $('season-page-meta').textContent = [series.title !== title ? series.title : '', series.year, count ? I18n.t("{0} episodes",count) : '', series.age_rating ? ageLabel(series.age_rating) : ''].filter(Boolean).join(' · ');
   $('season-page-description').textContent = season?.description || series.description || '';
-  $('season-page-count').textContent = count ? I18n.t("{0} серий",count) : I18n.t("Серии пока недоступны");
+  $('season-page-count').textContent = count ? I18n.t("{0} episodes",count) : I18n.t("Episodes are not available yet");
   $('season-play-first').disabled = !state.episodes.length;
   if(state.seasonInfo?.season===state.currentSeason && state.seasonInfo.id===seasonInformationId())applyInformationHero('season-page',state.seasonInfo.data);
 }
@@ -103,12 +104,12 @@ function renderSeasonEpisodes() {
   $('season-page-episodes').innerHTML = state.episodes.map((ep, index) => {
     const meta = ep.episode_metadata || {};
     const image = ep.images?.thumbnail?.[0]?.at(-1)?.source || ep.images?.poster_wide?.[0]?.at(-1)?.source || '';
-    return I18n.html(`<button class="season-page-episode" type="button" data-id="${escapeHtml(ep.id)}"><span class="season-page-thumb">${image ? `<img src="${escapeHtml(image)}" alt="" loading="lazy">` : icon('play_arrow')}</span><span class="season-page-episode-copy"><span>Серия ${escapeHtml(meta.episode || meta.episode_number || index + 1)}</span><strong>${escapeHtml(ep.title || I18n.t("Серия {0}",index + 1))}</strong><small>${escapeHtml(ep.description || '')}</small></span></button>`);
-  }).join('') || I18n.html('<div class="episodes-status">Серии этого сезона пока недоступны.</div>');
+    return I18n.html(`<button class="season-page-episode" type="button" data-id="${escapeHtml(ep.id)}"><span class="season-page-thumb">${image ? `<img src="${escapeHtml(image)}" alt="" loading="lazy">` : icon('play_arrow')}</span><span class="season-page-episode-copy"><span>Episode ${escapeHtml(meta.episode || meta.episode_number || index + 1)}</span><strong>${escapeHtml(ep.title || I18n.t("Episode {0}",index + 1))}</strong><small>${escapeHtml(ep.description || '')}</small></span></button>`);
+  }).join('') || I18n.html('<div class="episodes-status">Episodes for this season are not available yet.</div>');
   $('season-page-episodes').querySelectorAll('.season-page-episode').forEach((card) => card.addEventListener('click', () => { showView('watch'); selectEpisode(card.dataset.id); }));
 }
-const ageLabel = (age) => ({ ALL: I18n.t("Для всех"), PG: 'PG', '12': '12+', '14': '14+', '16': '16+', '18': '18+', unrated: I18n.t("Не указан") }[age] || age);
-const statusLabel = (status) => ({ planned: I18n.t("Планирую"), watching: I18n.t("Смотрю"), rewatching: I18n.t("Пересматриваю"), completed: I18n.t("Просмотрено"), on_hold: I18n.t("Отложено"), dropped: I18n.t("Брошено") }[status] || status);
+const ageLabel = (age) => ({ ALL: I18n.t("All ages"), PG: 'PG', '12': '12+', '14': '14+', '16': '16+', '18': '18+', unrated: I18n.t("Unspecified") }[age] || age);
+const statusLabel = (status) => ({ planned: I18n.t("Plan to watch"), watching: I18n.t("Watching"), rewatching: I18n.t("Rewatching"), completed: I18n.t("Completed"), on_hold: I18n.t("On hold"), dropped: I18n.t("Dropped") }[status] || status);
 function escapeHtml(value) { return String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char])); }
 document.addEventListener('error', (event) => {
   const image = event.target;
@@ -132,9 +133,9 @@ async function api(path, options = {}) {
   const response = await fetch(path, { ...options, headers });
   const text = await response.text();
   let data;
-  try { data = JSON.parse(text); } catch { throw new Error(I18n.t("Сервер не вернул данные. Проверьте соединение и повторите попытку.")); }
-  if (!response.ok) throw new Error(I18n.translate(data.error) || I18n.t("Не удалось загрузить данные."));
-  if(I18n.language==='en' && Array.isArray(data.items))data.items.forEach(item=>{if(item.title_en)item.title=item.title_en;});
+  try { data = JSON.parse(text); } catch { throw new Error(I18n.t("The server did not return data. Check your connection and try again.")); }
+  if (!response.ok) throw new Error(I18n.translate(data.error) || I18n.t("Could not load data."));
+  if(I18n.language!=='ru' && Array.isArray(data.items))data.items.forEach(item=>{if(item.title_en)item.title=item.title_en;});
   return data;
 }
 function playerMessage(text) { $('player-message').textContent = text; $('player-message').classList.remove('hidden'); showPlayerControls(); }
@@ -143,18 +144,19 @@ function shikiMessage(text, error = false) { $('shiki-sync-status').textContent 
 function setConnected(value) {
   state.connected = value;
   $('account-button').innerHTML = `${icon(value ? 'check_circle' : 'account_circle')}<span class="header-label">Crunchyroll</span>`;
-  $('account-button').setAttribute('aria-label', value ? I18n.t("Crunchyroll подключён: настройки аккаунта") : I18n.t("Войти в Crunchyroll"));
+  $('account-button').setAttribute('aria-label', value ? I18n.t("Crunchyroll connected: account settings") : I18n.t("Sign in to Crunchyroll"));
+  $('dock-account')?.classList.toggle('connected', value);
   $('remote-login-card').classList.toggle('hidden', value);
   const mobile = /Android|iPhone|iPad/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
   $('disconnect-button').classList.toggle('hidden', !value);
   $('extension-ready').classList.toggle('hidden', value || !extensionAvailable);
-  $('extension-ready').querySelector('strong').textContent = I18n.t(loginIntegration === 'tampermonkey' ? 'Скрипт Tampermonkey установлен' : 'Расширение установлено');
+  $('extension-ready').querySelector('strong').textContent = I18n.t(loginIntegration === 'tampermonkey' ? 'Tampermonkey script installed' : 'Extension installed');
   $('extension-install').classList.toggle('hidden', value || extensionAvailable || mobile);
   const firefox = /Firefox\//.test(navigator.userAgent);
   $('extension-install-chromium').classList.toggle('hidden', firefox);
   $('cookie-fallback').classList.toggle('hidden', value);
-  $('account-title').textContent = value ? I18n.t("Crunchyroll подключён") : I18n.t("Войти в Crunchyroll");
-  $('account-description').textContent = value ? I18n.t("Сезоны, серии и видео доступны в плеере.") : I18n.t("Откройте официальный вход внутри плеера. На компьютере также доступно расширение.");
+  $('account-title').textContent = value ? I18n.t("Crunchyroll connected") : I18n.t("Sign in to Crunchyroll");
+  $('account-description').textContent = value ? I18n.t("Seasons, episodes and video are available in the player.") : I18n.t("Open official sign-in inside the player. An extension is also available on desktop.");
 }
 function setProvider(provider) {
   if (!['one', 'rip', 'mal'].includes(provider)) return;
@@ -197,17 +199,19 @@ function saveRoute() {
 function updateShikiStatusUI() {
   const info = state.shikiStatus[state.provider] || {};
   $('shiki-button').innerHTML = `${icon('view_list')}<span class="header-label">${escapeHtml(info.connected ? info.name || providerLabel(state.provider) : (state.provider==='mal' ? 'MAL' : 'Shikimori'))}</span>`;
-  $('shiki-button').setAttribute('aria-label', info.connected ? I18n.t("{0}: настройки аккаунта",info.name || providerLabel(state.provider)) : I18n.t("Подключить список"));
+  $('shiki-button').setAttribute('aria-label', info.connected ? I18n.t("{0}: account settings",info.name || providerLabel(state.provider)) : I18n.t("Connect list"));
+  $('dock-shiki')?.classList.toggle('connected', Boolean(info.connected));
+  if ($('dock-shiki-label')) $('dock-shiki-label').textContent = state.provider === 'mal' ? 'MAL' : 'Shikimori';
   $('shiki-mirror-field').classList.toggle('hidden', state.provider !== 'rip');
   $('shiki-mirror-select').value = state.shikiStatus.rip?.host || 'https://shikimori.rip';
   syncSiteSelect('shiki-mirror-select');
-  $('shiki-account-status').textContent = info.connected ? I18n.t("Подключён аккаунт {0} на {1}",info.name || '',providerLabel(state.provider)) : info.configured ? I18n.t("Вход для {0} готов. Логин и пароль вводятся на официальном сайте.",providerLabel(state.provider)) : I18n.t("OAuth-приложение для {0} не настроено.",providerLabel(state.provider));
+  $('shiki-account-status').textContent = info.connected ? I18n.t("Connected account {0} on {1}",info.name || '',providerLabel(state.provider)) : info.configured ? I18n.t("Sign-in for {0} is ready. Enter your credentials on the official website.",providerLabel(state.provider)) : I18n.t("The OAuth application for {0} is not configured.",providerLabel(state.provider));
   $('shiki-disconnect').classList.toggle('hidden', !info.connected);
   $('mal-registration').classList.toggle('hidden',state.provider!=='mal' || info.configured);
   $('shiki-authorize').disabled=!info.configured;
   updateSyncDestinations();
-  $('shiki-authorize').innerHTML = (info.connected ? I18n.t("Сменить аккаунт ") : I18n.t("Войти через {0} ",state.provider==='mal' ? 'MAL' : 'Shikimori')) + icon('open_in_new');
-  $('watch-shiki-connect').textContent = info.connected ? I18n.t("Мой список · {0}",providerLabel(state.provider)) : I18n.t("Подключить список");
+  $('shiki-authorize').innerHTML = (info.connected ? I18n.t("Switch account ") : I18n.t("Sign in with {0} ",state.provider==='mal' ? 'MAL' : 'Shikimori')) + icon('open_in_new');
+  $('watch-shiki-connect').textContent = info.connected ? I18n.t("My list · {0}",providerLabel(state.provider)) : I18n.t("Connect list");
 }
 async function refreshShikiStatus() {
   state.shikiStatus = await api('/api/shiki/status');
@@ -226,13 +230,13 @@ function setWatchMenu(open) {
   document.body.classList.toggle('watch-menu-open', show);
   $('sidebar-scrim').classList.toggle('hidden', !show);
   $('menu-toggle').setAttribute('aria-expanded', String(show));
-  $('menu-toggle').setAttribute('aria-label', show ? I18n.t("Скрыть меню") : I18n.t("Показать меню"));
+  $('menu-toggle').setAttribute('aria-label', show ? I18n.t("Hide menu") : I18n.t("Show menu"));
 }
 function updateMiniInfo() {
-  $('mini-series-title').textContent = state.series?.title || I18n.t("Аниме");
-  $('mini-episode-title').textContent = state.episode?.title || I18n.t("Серия");
+  $('mini-series-title').textContent = state.series?.title || I18n.t("Anime");
+  $('mini-episode-title').textContent = state.episode?.title || I18n.t("Episode");
   $('mini-toggle').innerHTML = icon(video.paused ? 'play_arrow' : 'pause');
-  $('mini-toggle').setAttribute('aria-label', video.paused ? I18n.t("Воспроизвести") : I18n.t("Пауза"));
+  $('mini-toggle').setAttribute('aria-label', video.paused ? I18n.t("Play") : I18n.t("Pause"));
 }
 function enterMini() {
   if (!state.episode || !state.player?.getAssetUri() || video.ended) return false;
@@ -268,6 +272,9 @@ function showView(view) {
   $('info-view').classList.toggle('hidden', view !== 'info');
   $('nav-discover').classList.toggle('active', view === 'discover');
   $('nav-list').classList.toggle('active', view === 'list');
+  $('dock-discover')?.classList.toggle('active', view === 'discover');
+  $('dock-list')?.classList.toggle('active', view === 'list');
+  $('dock-current')?.classList.toggle('active', view === 'watch');
   $('nav-current').classList.toggle('active', view === 'watch');
   window.scrollTo(0, 0);
   if (view === 'list') loadShikiList();
@@ -281,7 +288,7 @@ function openSeasonPage() {
   loadSeasonInformation();
 }
 function cardMarkup(item) {
-  return I18n.html(`<button class="anime-card" type="button" data-id="${escapeHtml(item.id)}"><span class="card-image">${item.poster ? `<img src="${escapeHtml(item.poster)}" alt="" loading="lazy">` : ''}${item.age_rating ? `<span class="card-badge">${escapeHtml(ageLabel(item.age_rating))}</span>` : ''}</span><span class="card-info"><strong>${escapeHtml(item.title)}</strong><span class="card-meta">${escapeHtml(item.year || I18n.t("Год не указан"))} · ${escapeHtml(item.episodes || '—')} серий · ${escapeHtml(item.seasons || '—')} сезонов</span><span class="card-submeta">${escapeHtml((item.genres || []).slice(0, 2).join(' · '))}</span></span></button>`);
+  return I18n.html(`<button class="anime-card" type="button" data-id="${escapeHtml(item.id)}"><span class="card-image">${item.poster ? `<img src="${escapeHtml(item.poster)}" alt="" loading="lazy">` : ''}${item.age_rating ? `<span class="card-badge">${escapeHtml(ageLabel(item.age_rating))}</span>` : ''}</span><span class="card-info"><strong>${escapeHtml(item.title)}</strong><span class="card-meta">${escapeHtml(item.year || I18n.t("Year unknown"))} · ${escapeHtml(item.episodes || '—')} episodes · ${escapeHtml(item.seasons || '—')} seasons</span><span class="card-submeta">${escapeHtml((item.genres || []).slice(0, 2).join(' · '))}</span></span></button>`);
 }
 function searchParams() {
   const params = new URLSearchParams({ q: state.query, genre: state.genre, age: state.age, sort: state.sort,
@@ -306,8 +313,8 @@ function renderFeatured() {
   image.src = item.image || item.fallback_image || '';
   $('feature-title').textContent = item.title;
   $('feature-title').title = item.title;
-  $('feature-meta').textContent = [item.year, item.episodes ? I18n.t("{0} серий",item.episodes) : '', (item.genres || []).slice(0, 2).join(' · ')].filter(Boolean).join('  ·  ');
-  $('feature-dots').innerHTML = state.featuredItems.map((entry, index) => I18n.html(`<button type="button" data-feature-index="${index}" aria-label="Показать ${escapeHtml(entry.title)}" aria-current="${index === state.featuredIndex}"></button>`)).join('');
+  $('feature-meta').textContent = [item.year, item.episodes ? I18n.t("{0} episodes",item.episodes) : '', (item.genres || []).slice(0, 2).join(' · ')].filter(Boolean).join('  ·  ');
+  $('feature-dots').innerHTML = state.featuredItems.map((entry, index) => I18n.html(`<button type="button" data-feature-index="${index}" aria-label="Show ${escapeHtml(entry.title)}" aria-current="${index === state.featuredIndex}"></button>`)).join('');
   $('feature-hero').classList.toggle('hidden', filtersActive());
 }
 async function loadFeatured() {
@@ -328,7 +335,7 @@ async function search(append = false) {
   if (!append) state.offset = 0;
   const seq = ++state.searchSeq;
   $('catalog-grid').setAttribute('aria-busy', 'true');
-  if (!append) $('catalog-grid').innerHTML = I18n.html('<div class="empty">Загружаем каталог…</div>');
+  if (!append) $('catalog-grid').innerHTML = I18n.html('<div class="empty">Loading the catalog…</div>');
   try {
     const data = await api('/api/search?' + searchParams());
     if (seq !== state.searchSeq) return;
@@ -337,8 +344,8 @@ async function search(append = false) {
     $('catalog-grid').querySelectorAll('.anime-card').forEach((card) => { if (!card.dataset.bound) { card.dataset.bound = '1'; card.addEventListener('click', () => openSeries(card.dataset.id)); } });
     $('catalog-empty').classList.toggle('hidden', data.total !== 0);
     $('load-more').classList.toggle('hidden', state.offset + data.items.length >= data.total);
-    $('result-total').textContent = I18n.t("{0} найдено",data.total.toLocaleString(I18n.locale));
-    $('results-heading').textContent = state.query ? I18n.t("Результаты поиска") : filtersActive() ? I18n.t("Подборка") : I18n.t("Популярное");
+    $('result-total').textContent = I18n.t("{0} found",data.total.toLocaleString(I18n.locale));
+    $('results-heading').textContent = state.query ? I18n.t("Search results") : filtersActive() ? I18n.t("Filtered results") : I18n.t("Popular");
     $('feature-hero').classList.toggle('hidden', filtersActive() || !state.featuredItems.length);
     $('filter-count').textContent = filtersActive() ? '●' : '';
   } catch (error) {
@@ -352,12 +359,12 @@ function setAge(age) { state.age = age; $('quick-age').value = age; syncSiteSele
 async function loadFilters() {
   try {
     const data = await api('/api/filters');
-    $('quick-genre').innerHTML = I18n.html('<option value="">Все жанры</option>') + data.genres.map((genre) => `<option value="${escapeHtml(genre)}">${escapeHtml(genre)}</option>`).join('');
-    $('sidebar-genres').innerHTML = I18n.html('<button class="sidebar-option active" data-genre="" type="button">Все жанры</button>') + data.genres.map((genre) => `<button class="sidebar-option" data-genre="${escapeHtml(genre)}" type="button">${escapeHtml(genre)}</button>`).join('');
-    $('quick-year').innerHTML = I18n.html('<option value="">Любой год</option>') + Array.from({ length: data.years[1] - Math.max(1990, data.years[0]) + 1 }, (_, i) => data.years[1] - i).map((year) => `<option value="${year}">${year}</option>`).join('');
-    $('sidebar-years').innerHTML = I18n.html('<button class="sidebar-option active" data-year="" type="button">Все годы</button>') + Array.from({ length: Math.min(9, Math.max(0, data.years[1] - 2016)) }, (_, i) => data.years[1] - i).map((year) => `<button class="sidebar-option" data-year="${year}" type="button">${year}</button>`).join('');
-    $('quick-age').innerHTML = I18n.html('<option value="">Любой возраст</option>') + data.ratings.map((rating) => `<option value="${escapeHtml(rating)}">${escapeHtml(ageLabel(rating))}</option>`).join('');
-    $('sidebar-ages').innerHTML = I18n.html('<button class="sidebar-option active" data-age="" type="button">Любой рейтинг</button>') + data.ratings.map((rating) => `<button class="sidebar-option" data-age="${escapeHtml(rating)}" type="button">${escapeHtml(ageLabel(rating))}</button>`).join('');
+    $('quick-genre').innerHTML = I18n.html('<option value="">All genres</option>') + data.genres.map((genre) => `<option value="${escapeHtml(genre)}">${escapeHtml(genre)}</option>`).join('');
+    $('sidebar-genres').innerHTML = I18n.html('<button class="sidebar-option active" data-genre="" type="button">All genres</button>') + data.genres.map((genre) => `<button class="sidebar-option" data-genre="${escapeHtml(genre)}" type="button">${escapeHtml(genre)}</button>`).join('');
+    $('quick-year').innerHTML = I18n.html('<option value="">Any year</option>') + Array.from({ length: data.years[1] - Math.max(1990, data.years[0]) + 1 }, (_, i) => data.years[1] - i).map((year) => `<option value="${year}">${year}</option>`).join('');
+    $('sidebar-years').innerHTML = I18n.html('<button class="sidebar-option active" data-year="" type="button">All years</button>') + Array.from({ length: Math.min(9, Math.max(0, data.years[1] - 2016)) }, (_, i) => data.years[1] - i).map((year) => `<button class="sidebar-option" data-year="${year}" type="button">${year}</button>`).join('');
+    $('quick-age').innerHTML = I18n.html('<option value="">Any age rating</option>') + data.ratings.map((rating) => `<option value="${escapeHtml(rating)}">${escapeHtml(ageLabel(rating))}</option>`).join('');
+    $('sidebar-ages').innerHTML = I18n.html('<button class="sidebar-option active" data-age="" type="button">Any rating</button>') + data.ratings.map((rating) => `<button class="sidebar-option" data-age="${escapeHtml(rating)}" type="button">${escapeHtml(ageLabel(rating))}</button>`).join('');
     for(const [id,value] of [['quick-genre',state.genre],['quick-year',state.year],['quick-age',state.age]]) {
       if(value && ![...$(id).options].some(option=>option.value===value))$(id).add(new Option(value,value));
       $(id).value=value;syncSiteSelect(id);
@@ -397,23 +404,23 @@ async function openSeries(id, shikiId = 0, shikiTitle = '', restore = {}) {
   state.seasonInfo=null;++state.seasonInfoSeq;
   state.crunchyRating = null;
   $('shiki-controls').classList.add('hidden');
-  $('shiki-target').innerHTML = I18n.html('<option value="">Выберите аниме для этого сезона</option>');
+  $('shiki-target').innerHTML = I18n.html('<option value="">Select an anime for this season</option>');
   syncSiteSelect('shiki-target');
   showView('watch');
   setWatchSideTab('episodes');
   loadSimilar(id);
   const s = state.series;
   updateSeasonPresentation();
-  $('series-description').textContent = s.description || I18n.t("Описание пока недоступно.");
+  $('series-description').textContent = s.description || I18n.t("Description is not available yet.");
   $('official-series-link').href = `https://www.crunchyroll.com/series/${encodeURIComponent(s.id)}`;
   setPoster($('cover-image'), s.wide || s.poster || '', s.poster || '');
   $('cover-title').textContent = s.title;
-  $('cover-subtitle').textContent = I18n.t("Выберите серию в списке справа.");
+  $('cover-subtitle').textContent = I18n.t("Select an episode from the episode list.");
   $('cover-subtitle').classList.remove('episode-label');
   $('cover-play').classList.add('hidden'); $('player-cover').classList.remove('hidden'); clearPlayerMessage();
   $('player-loading').classList.add('hidden');
-  $('episode-list').innerHTML = I18n.html('<div class="episodes-status">Загружаем серии…</div>');
-  $('season-select').innerHTML = I18n.html('<option>Загрузка сезонов…</option>');
+  $('episode-list').innerHTML = I18n.html('<div class="episodes-status">Loading episodes…</div>');
+  $('season-select').innerHTML = I18n.html('<option>Loading seasons…</option>');
   refreshRatings();
   refreshCrunchyRating(id);
   try {
@@ -430,28 +437,28 @@ async function openSeries(id, shikiId = 0, shikiTitle = '', restore = {}) {
         if (restore.view === 'season') openSeasonPage();
       }
       else {
-        $('season-select').insertAdjacentHTML('afterbegin', I18n.html('<option value="">Выберите доступный сезон</option>'));
+        $('season-select').insertAdjacentHTML('afterbegin', I18n.html('<option value="">Select an available season</option>'));
         $('season-select').value = '';
         syncSiteSelect('season-select');
         $('episode-count').textContent = '—';
-        $('episode-list').innerHTML = I18n.html('<div class="episodes-status">Выбранного сезона Shikimori нет среди доступных сезонов Crunchyroll. Можно выбрать другой сезон выше.</div>');
+        $('episode-list').innerHTML = I18n.html('<div class="episodes-status">This Shikimori season is not available on Crunchyroll. You can choose another season above.</div>');
         await renderShikiControls();
       }
     }
     else {
-      $('season-select').innerHTML = I18n.html('<option value="">Сезоны недоступны</option>');
+      $('season-select').innerHTML = I18n.html('<option value="">Seasons unavailable</option>');
       $('episode-count').textContent = '—';
       const region = data.availability_status === 'unavailable' && data.media_count > 0;
       $('episode-list').innerHTML = region
-        ? I18n.html('<div class="episodes-status">API Crunchyroll сообщает, что серии недоступны для подключения локального плеера. Официальный сайт может получать другой ответ. <a href="') + escapeHtml($('official-series-link').href) + I18n.html('" target="_blank" rel="noopener noreferrer">Открыть на Crunchyroll ↗</a></div>')
-        : I18n.html('<div class="episodes-status">Для этого сериала сейчас нет доступных серий.</div>');
+        ? I18n.html('<div class="episodes-status">API Crunchyroll сообщает, что серии недоступны для подключения локального плеера. Официальный сайт может получать другой ответ. <a href="') + escapeHtml($('official-series-link').href) + I18n.html('" target="_blank" rel="noopener noreferrer">Open on Crunchyroll ↗</a></div>')
+        : I18n.html('<div class="episodes-status">No episodes are currently available for this series.</div>');
       await renderShikiControls();
     }
   } catch (error) {
-    $('season-select').innerHTML = I18n.html('<option value="">Сезоны недоступны</option>');
+    $('season-select').innerHTML = I18n.html('<option value="">Seasons unavailable</option>');
     $('episode-count').textContent = '—';
     syncSiteSelect('season-select');
-    $('episode-list').innerHTML = I18n.html(`<div class="episodes-status error">${escapeHtml(error.message)}<br><a href="${$('official-series-link').href}" target="_blank" rel="noopener noreferrer">Открыть на Crunchyroll ↗</a></div>`);
+    $('episode-list').innerHTML = I18n.html(`<div class="episodes-status error">${escapeHtml(error.message)}<br><a href="${$('official-series-link').href}" target="_blank" rel="noopener noreferrer">Open on Crunchyroll ↗</a></div>`);
     await renderShikiControls();
   }
 }
@@ -468,24 +475,24 @@ async function loadSeason(id) {
   updateSeasonPresentation();
   $('player-cover').classList.remove('hidden');
   setPoster($('cover-image'), state.series?.wide || state.series?.poster || '', state.series?.poster || '');
-  $('cover-title').textContent = state.series?.title || I18n.t("Аниме");
-  $('cover-subtitle').textContent = I18n.t("Выберите серию в списке справа.");
+  $('cover-title').textContent = state.series?.title || I18n.t("Anime");
+  $('cover-subtitle').textContent = I18n.t("Select an episode from the episode list.");
   $('cover-subtitle').classList.remove('episode-label');
   $('cover-play').classList.add('hidden');
   updateNextEpisode();
-  $('episode-list').innerHTML = I18n.html('<div class="episodes-status">Загружаем серии…</div>');
+  $('episode-list').innerHTML = I18n.html('<div class="episodes-status">Loading episodes…</div>');
   try {
     const data = await api(`/api/seasons/${encodeURIComponent(id)}/episodes`);
     if (state.currentSeason !== id) return;
     state.episodes = data.data || [];
     updateSeasonPresentation();
     renderSeasonEpisodes();
-    $('episode-count').textContent = I18n.t("{0} серий",state.episodes.length);
+    $('episode-count').textContent = I18n.t("{0} episodes",state.episodes.length);
     $('episode-list').innerHTML = state.episodes.map((ep, index) => {
       const meta = ep.episode_metadata || {};
       const image = ep.images?.thumbnail?.[0]?.at(-1)?.source || ep.images?.poster_wide?.[0]?.at(-1)?.source || '';
-      return I18n.html(`<button class="episode-card" type="button" data-id="${escapeHtml(ep.id)}"><span class="ep-thumb">${image ? `<img src="${escapeHtml(image)}" alt="" loading="lazy">` : `<span class="ep-placeholder">${icon('play_arrow')}</span>`}<span class="ep-play">${icon('play_arrow')}</span></span><span class="ep-copy"><strong>${escapeHtml(ep.title || I18n.t("Серия {0}",index + 1))}</strong><span class="ep-index">Серия ${escapeHtml(meta.episode || meta.episode_number || index + 1)}</span><span>${escapeHtml(currentSeasonTitle())}</span></span></button>`);
-    }).join('') || I18n.html('<div class="episodes-status">Серии не найдены.</div>');
+      return I18n.html(`<button class="episode-card" type="button" data-id="${escapeHtml(ep.id)}"><span class="ep-thumb">${image ? `<img src="${escapeHtml(image)}" alt="" loading="lazy">` : `<span class="ep-placeholder">${icon('play_arrow')}</span>`}<span class="ep-play">${icon('play_arrow')}</span></span><span class="ep-copy"><strong>${escapeHtml(ep.title || I18n.t("Episode {0}",index + 1))}</strong><span class="ep-index">Episode ${escapeHtml(meta.episode || meta.episode_number || index + 1)}</span><span>${escapeHtml(currentSeasonTitle())}</span></span></button>`);
+    }).join('') || I18n.html('<div class="episodes-status">No episodes found.</div>');
     $('episode-list').querySelectorAll('.episode-card').forEach((card) => card.addEventListener('click', () => selectEpisode(card.dataset.id)));
     updateNextEpisode();
     await resolveSeasonMatch(id);
@@ -529,11 +536,11 @@ function setWatchSideTab(tab) {
 }
 async function loadSimilar(id) {
   const seq = ++state.relatedSeq;
-  $('similar-list').innerHTML = I18n.html('<div class="episodes-status">Подбираем похожие аниме…</div>');
+  $('similar-list').innerHTML = I18n.html('<div class="episodes-status">Finding similar anime…</div>');
   try {
     const data = await api('/api/related/' + encodeURIComponent(id));
     if (seq !== state.relatedSeq || state.series?.id !== id) return;
-    $('similar-list').innerHTML = data.items.map((item) => I18n.html(`<button class="similar-card" type="button" data-id="${escapeHtml(item.id)}"><span class="similar-thumb">${item.wide || item.poster ? `<img src="${escapeHtml(item.wide || item.poster)}" alt="" loading="lazy">` : ''}${item.episodes ? I18n.html(`<span class="similar-badge">${escapeHtml(item.episodes)} серий</span>`) : ''}</span><span class="similar-copy"><strong>${escapeHtml(item.title)}</strong><span>${escapeHtml((item.genres || []).slice(0, 2).join(' · '))}</span><span class="similar-meta">${escapeHtml(item.year || I18n.t("Год не указан"))} · ${escapeHtml(item.seasons || '—')} сезонов</span></span></button>`)).join('') || I18n.html('<div class="episodes-status">Похожих аниме пока нет.</div>');
+    $('similar-list').innerHTML = data.items.map((item) => I18n.html(`<button class="similar-card" type="button" data-id="${escapeHtml(item.id)}"><span class="similar-thumb">${item.wide || item.poster ? `<img src="${escapeHtml(item.wide || item.poster)}" alt="" loading="lazy">` : ''}${item.episodes ? I18n.html(`<span class="similar-badge">${escapeHtml(item.episodes)} episodes</span>`) : ''}</span><span class="similar-copy"><strong>${escapeHtml(item.title)}</strong><span>${escapeHtml((item.genres || []).slice(0, 2).join(' · '))}</span><span class="similar-meta">${escapeHtml(item.year || I18n.t("Year unknown"))} · ${escapeHtml(item.seasons || '—')} seasons</span></span></button>`)).join('') || I18n.html('<div class="episodes-status">No similar anime found yet.</div>');
     $('similar-list').querySelectorAll('.similar-card').forEach((card) => card.addEventListener('click', () => openSeries(card.dataset.id)));
   } catch (error) {
     if (seq === state.relatedSeq) $('similar-list').innerHTML = `<div class="episodes-status error">${escapeHtml(error.message)}</div>`;
@@ -543,20 +550,20 @@ function updateNextEpisode() {
   const index = state.episodes.findIndex((item) => item.id === state.episode?.id);
   const available = index >= 0 && index < state.episodes.length - 1;
   $('next-episode').disabled = !available;
-  $('next-episode').title = available ? state.episodes[index + 1].title || I18n.t("Следующая серия") : I18n.t("Следующей серии нет");
+  $('next-episode').title = available ? state.episodes[index + 1].title || I18n.t("Next episode") : I18n.t("No next episode");
 }
 async function refreshRatings() {
   const seq = ++state.ratingsSeq;
   const s = state.series;
   const malId = seasonInformationId();
-  $('community-ratings').innerHTML = `<a id="crunchy-rating" class="rating-link" href="${escapeHtml($('official-series-link').href)}" target="_blank" rel="noopener noreferrer">Crunchyroll <strong>${state.crunchyRating == null ? '—' : escapeHtml(state.crunchyRating.toFixed(1)) + ' / 5'}</strong></a><span id="other-ratings">${malId ? I18n.t("Загружаем оценки…") : I18n.t("Оценки MAL и Shikimori недоступны")}</span>`;
+  $('community-ratings').innerHTML = `<a id="crunchy-rating" class="rating-link" href="${escapeHtml($('official-series-link').href)}" target="_blank" rel="noopener noreferrer">Crunchyroll <strong>${state.crunchyRating == null ? '—' : escapeHtml(state.crunchyRating.toFixed(1)) + ' / 5'}</strong></a><span id="other-ratings">${malId ? I18n.t("Loading ratings…") : I18n.t("MAL and Shikimori ratings are unavailable")}</span>`;
   if (!malId) return;
   try {
     const data = await api(`/api/ratings?mal_id=${malId}&provider=${state.provider}`);
     if (seq !== state.ratingsSeq || state.series?.id !== s.id || seasonInformationId() !== malId) return;
-    const malSource = data.mal_source === 'MyAnimeList' ? 'MyAnimeList' : data.mal_source === 'Shikimori' ? I18n.t("Оценка MAL через Shikimori") : I18n.t("Оценка MAL через Jikan");
-    $('other-ratings').outerHTML = `<a class="rating-link" href="${escapeHtml(data.mal_url)}" target="_blank" rel="noopener noreferrer" title="${malSource}">MAL <strong>${data.mal == null ? '—' : escapeHtml(data.mal.toFixed(2))}</strong></a><a class="rating-link" href="${escapeHtml(data.shikimori_url)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(I18n.t('Средняя оценка пользователей Shikimori'))}">Shikimori <strong>${data.shikimori == null ? '—' : escapeHtml(data.shikimori.toFixed(2))}</strong></a>`;
-  } catch { if (seq === state.ratingsSeq && $('other-ratings')) $('other-ratings').textContent = I18n.t("Оценки MAL и Shikimori сейчас недоступны"); }
+    const malSource = data.mal_source === 'MyAnimeList' ? 'MyAnimeList' : data.mal_source === 'Shikimori' ? I18n.t("MAL rating via Shikimori") : I18n.t("MAL rating via Jikan");
+    $('other-ratings').outerHTML = `<a class="rating-link" href="${escapeHtml(data.mal_url)}" target="_blank" rel="noopener noreferrer" title="${malSource}">MAL <strong>${data.mal == null ? '—' : escapeHtml(data.mal.toFixed(2))}</strong></a><a class="rating-link" href="${escapeHtml(data.shikimori_url)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(I18n.t('Average Shikimori user rating'))}">Shikimori <strong>${data.shikimori == null ? '—' : escapeHtml(data.shikimori.toFixed(2))}</strong></a>`;
+  } catch { if (seq === state.ratingsSeq && $('other-ratings')) $('other-ratings').textContent = I18n.t("MAL and Shikimori ratings are currently unavailable"); }
 }
 async function refreshCrunchyRating(id) {
   try {
@@ -609,7 +616,69 @@ function observeShikiScores(provider) {
     }
     drainShikiScores();
   }, { rootMargin: '250px' });
-  $('list-grid').querySelectorAll('.list-card').forEach((card) => state.listScoreObserver.observe(card));
+  $('list-grid').querySelectorAll('.list-card, .list-row').forEach((card) => state.listScoreObserver.observe(card));
+}
+function animeStatusBadge(status) {
+  if (status === 'ongoing') return `<span class="anime-status-badge ongoing">${escapeHtml(I18n.t('Ongoing'))}</span>`;
+  if (status === 'anons') return `<span class="anime-status-badge anons">${escapeHtml(I18n.t('Not yet aired'))}</span>`;
+  return '';
+}
+function rewatchBadge(count) {
+  const n = Number(count || 0);
+  if (n <= 0) return '';
+  const m10 = n % 10, m100 = n % 100;
+  const key = m10 === 1 && m100 !== 11 ? '{0} rewatch' : (I18n.language !== 'en' && m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20) ? '{0} rewatches (few)' : '{0} rewatches');
+  return `<span class="rewatch-badge">${escapeHtml(I18n.t(key, n))}</span>`;
+}
+function kindLabel(kind) {
+  return ({ tv: I18n.t('TV'), movie: I18n.t('Movie'), ova: 'OVA', ona: 'ONA', special: I18n.t('Special'), tv_special: I18n.t('Special'), music: I18n.t('Music'), pv: 'PV', cm: 'CM' }[kind] || '');
+}
+function updateListViewToggle() {
+  const isList = state.listViewMode === 'list';
+  $('list-view-grid')?.classList.toggle('active', !isList);
+  $('list-view-grid')?.setAttribute('aria-pressed', String(!isList));
+  $('list-view-list')?.classList.toggle('active', isList);
+  $('list-view-list')?.setAttribute('aria-pressed', String(isList));
+}
+function setListViewMode(mode) {
+  state.listViewMode = mode === 'list' ? 'list' : 'grid';
+  localStorage.setItem('list-view-mode', state.listViewMode);
+  updateListViewToggle();
+  if (state.shikiItems[state.provider]) renderShikiList(state.provider);
+}
+function renderShikiList(provider) {
+  const data = state.shikiItems[provider];
+  if (!data) return;
+  $('list-count').textContent = I18n.t("{0} in your list · {1} available in the catalog", data.total, data.available);
+  const items = data.items.filter((item) => !state.listFilter || item.rate.status === state.listFilter || (state.listFilter === 'watching' && item.rate.status === 'rewatching'));
+  const isList = state.listViewMode === 'list';
+  const grid = $('list-grid');
+  grid.classList.toggle('list-mode', isList);
+  grid.innerHTML = items.map((item) => {
+    const current = item.rate.episodes || 0;
+    const total = item.total_episodes || 0;
+    const progress = total ? Math.min(100, Math.round(current / total * 100)) : 0;
+    const statusBadge = animeStatusBadge(item.anime_status);
+    const rewatch = rewatchBadge(item.rewatches ?? item.rate.rewatches);
+    const kind = kindLabel(item.kind);
+    const epDisplay = `${escapeHtml(current)} / ${total ? escapeHtml(total) : (item.episodes_aired ? `${escapeHtml(item.episodes_aired)}?` : '?')}`;
+    const communityRating = provider === 'mal'
+      ? `MAL: <span class="list-mal-score">${Number.isFinite(item.mal_score) ? escapeHtml(item.mal_score.toFixed(2)) : '—'}</span>`
+      : `${I18n.t('Shikimori')}: <span class="list-shiki-score" title="${escapeHtml(I18n.t('Average Shikimori user rating'))}">…</span>`;
+    const posterHtml = item.poster ? `<img src="${escapeHtml(item.poster)}" data-fallback="${escapeHtml(item.poster_fallback || '')}" data-fallback2="${escapeHtml(item.catalog_poster || '')}" alt="" loading="lazy">` : '';
+    if (isList) {
+      const rowContent = `<span class="list-row-thumb">${posterHtml}</span><span class="list-row-main"><span class="list-row-title-line"><strong class="list-row-title">${escapeHtml(item.title)}</strong>${statusBadge}${rewatch}${item.crunchy_id ? '' : `<span class="list-row-not-in-catalog">${escapeHtml(I18n.t('Not in catalog'))}</span>`}</span><span class="list-row-sub"><span>${escapeHtml(statusLabel(item.rate.status))}</span><span class="list-row-progress"><span style="width:${progress}%"></span></span></span></span><span class="list-row-col"><span class="list-row-col-label">${escapeHtml(I18n.t('Score'))}</span><span class="list-row-score">${escapeHtml(item.rate.score || '—')}</span><span class="list-row-community">${communityRating}</span></span><span class="list-row-col"><span class="list-row-col-label">${escapeHtml(I18n.t('Episodes'))}</span><span>${epDisplay}</span></span><span class="list-row-kind">${escapeHtml(kind || '—')}</span>`;
+      return item.crunchy_id
+        ? `<button class="list-row" type="button" data-id="${escapeHtml(item.crunchy_id)}" data-season="${escapeHtml(item.season_id || '')}" data-mal="${item.mal_id}" data-english="${escapeHtml(item.english_title || '')}">${rowContent}</button>`
+        : `<a class="list-row unavailable" data-mal="${item.mal_id}" href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">${rowContent}</a>`;
+    }
+    const kindMeta = kind ? ` · ${escapeHtml(kind)}` : '';
+    const badgesRow = rewatch ? `<span class="card-badges-row">${rewatch}</span>` : '';
+    const content = I18n.html(`<span class="card-image">${posterHtml}${statusBadge}${item.crunchy_id ? '' : I18n.html('<span class="card-badge">Not in catalog</span>')}</span><span class="card-info"><strong>${escapeHtml(item.title)}</strong><span class="card-meta">${escapeHtml(statusLabel(item.rate.status))} · ${escapeHtml(current)}${total ? ` / ${escapeHtml(total)}` : ''} ${escapeHtml(I18n.t('episodes'))}${kindMeta}</span><span class="card-submeta">${escapeHtml(I18n.t('My rating: {0}', item.rate.score || '—'))} · ${communityRating}</span>${badgesRow}<span class="progress"><span style="width:${progress}%"></span></span></span>`);
+    return item.crunchy_id ? `<button class="anime-card list-card" type="button" data-id="${escapeHtml(item.crunchy_id)}" data-season="${escapeHtml(item.season_id || '')}" data-mal="${item.mal_id}" data-english="${escapeHtml(item.english_title || '')}">${content}</button>` : `<a class="anime-card list-card unavailable" data-mal="${item.mal_id}" href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">${content}</a>`;
+  }).join('');
+  $('list-empty').classList.toggle('hidden', items.length > 0);
+  observeShikiScores(provider);
 }
 async function loadShikiList(force = false) {
   const provider = state.provider;
@@ -617,26 +686,13 @@ async function loadShikiList(force = false) {
   $('list-unconnected').classList.toggle('hidden', connected);
   $('list-content').classList.toggle('hidden', !connected);
   $('list-message').classList.toggle('hidden', !connected);
+  updateListViewToggle();
   if (!connected) { $('list-count').textContent = ''; return; }
-  $('list-message').textContent = I18n.t("Загружаем ваш список…");
+  $('list-message').textContent = I18n.t("Loading your list…");
   try {
     const data = await fetchShikiItems(provider, force);
     if (provider !== state.provider) return;
-    $('list-count').textContent = I18n.t("{0} в списке · {1} доступны в каталоге",data.total,data.available);
-    const items = data.items.filter((item) => !state.listFilter || item.rate.status === state.listFilter);
-    $('list-grid').innerHTML = items.map((item) => {
-      const current = item.rate.episodes || 0;
-      const total = item.total_episodes || 0;
-      const progress = total ? Math.min(100, Math.round(current / total * 100)) : 0;
-      const communityRating = provider === 'mal'
-        ? `MAL: <span class="list-mal-score">${Number.isFinite(item.mal_score) ? escapeHtml(item.mal_score.toFixed(2)) : '—'}</span>`
-        : `${I18n.language === 'en' ? 'Shikimori' : 'Шики'}: <span class="list-shiki-score" title="${escapeHtml(I18n.t('Средняя оценка пользователей Shikimori'))}">…</span>`;
-      const content = I18n.html(`<span class="card-image">${item.poster ? `<img src="${escapeHtml(item.poster)}" data-fallback="${escapeHtml(item.poster_fallback || '')}" data-fallback2="${escapeHtml(item.catalog_poster || '')}" alt="" loading="lazy">` : ''}${item.crunchy_id ? '' : I18n.html('<span class="card-badge">Нет в каталоге</span>')}</span><span class="card-info"><strong>${escapeHtml(item.title)}</strong><span class="card-meta">${escapeHtml(statusLabel(item.rate.status))} · ${escapeHtml(current)}${total ? ` / ${escapeHtml(total)}` : ''} серий</span><span class="card-submeta">${escapeHtml(I18n.t('Моя оценка: {0}', item.rate.score || '—'))} · ${communityRating}</span><span class="progress"><span style="width:${progress}%"></span></span></span>`);
-      return item.crunchy_id ? `<button class="anime-card list-card" type="button" data-id="${escapeHtml(item.crunchy_id)}" data-season="${escapeHtml(item.season_id || '')}" data-mal="${item.mal_id}" data-english="${escapeHtml(item.english_title || '')}">${content}</button>` : `<a class="anime-card list-card unavailable" data-mal="${item.mal_id}" href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">${content}</a>`;
-    }).join('');
-    $('list-empty').classList.toggle('hidden', items.length > 0);
-    $('list-grid').querySelectorAll('button.list-card').forEach((card) => card.addEventListener('click', () => openSeries(card.dataset.id, Number(card.dataset.mal), card.dataset.english, {seasonId:card.dataset.season})));
-    observeShikiScores(provider);
+    renderShikiList(provider);
     $('list-message').classList.add('hidden');
   } catch (error) { $('list-message').textContent = error.message; }
 }
@@ -648,7 +704,7 @@ async function renderShikiControls() {
   const connected = Boolean(state.shikiStatus[provider]?.connected);
   $('shiki-controls').classList.toggle('hidden', !connected);
   if (!connected) return;
-  shikiMessage(I18n.t("Загружаем список…"));
+  shikiMessage(I18n.t("Loading the list…"));
   let items = [];
   try { items = (await fetchShikiItems(provider)).items; }
   catch (error) { shikiMessage(error.message, true); return; }
@@ -658,17 +714,17 @@ async function renderShikiControls() {
   const validId = value => state.seasonMatch?.items.some((item) => item.mal_id === value && item.score >= 100);
   const forcedId = validId(state.forcedShikiId) ? state.forcedShikiId : 0;
   const defaultId = (validId(savedId) ? savedId : 0) || forcedId || state.seasonMatch?.matched_id || 0;
-  let options = I18n.html('<option value="">Выберите аниме для этого сезона</option>');
+  let options = I18n.html('<option value="">Select an anime for this season</option>');
   const added = new Set();
   for (const candidate of state.seasonMatch?.items || []) {
     if (candidate.score < 100 || added.has(candidate.mal_id)) continue;
     added.add(candidate.mal_id);
     const inList = items.some((item) => item.mal_id === candidate.mal_id);
-    options += `<option value="${candidate.mal_id}">${escapeHtml(candidate.title || candidate.english_title)}${inList ? I18n.t(" · в моём списке") : I18n.t(" · добавить в список")}</option>`;
+    options += `<option value="${candidate.mal_id}">${escapeHtml(candidate.title || candidate.english_title)}${inList ? I18n.t(" · in my list") : I18n.t(" · add to list")}</option>`;
   }
   if (series.mal_id && !added.has(series.mal_id) && !items.some((item) => item.mal_id === series.mal_id)) {
     added.add(series.mal_id);
-    options += I18n.html(`<option value="${series.mal_id}">${escapeHtml(series.title)} · добавить в список</option>`);
+    options += I18n.html(`<option value="${series.mal_id}">${escapeHtml(series.title)} · add to list</option>`);
   }
   options += items.filter((item) => !added.has(item.mal_id)).map((item) => `<option value="${item.mal_id}">${escapeHtml(item.title)}</option>`).join('');
   $('shiki-target').innerHTML = options;
@@ -676,8 +732,8 @@ async function renderShikiControls() {
   syncSiteSelect('shiki-target');
   state.shikiTarget = Number($('shiki-target').value) || 0;
   state.forcedShikiId = 0;
-  if (!state.shikiTarget) shikiMessage(I18n.t("Не удалось однозначно сопоставить сезон. Найдите нужную запись в списке."));
-  else shikiMessage(state.seasonMatch?.matched_id === state.shikiTarget ? I18n.t("Запись для текущего сезона найдена.") : '');
+  if (!state.shikiTarget) shikiMessage(I18n.t("Could not match the season reliably. Select the correct entry from the list."));
+  else shikiMessage(state.seasonMatch?.matched_id === state.shikiTarget ? I18n.t("Found an entry for the current season.") : '');
   state.seasonRatingId = state.shikiTarget || 0;
   saveRoute();
   updateSeasonPresentation();
@@ -713,12 +769,12 @@ document.querySelectorAll('[data-sync-provider]').forEach(input=>input.addEventL
   state.watchedKey='';
 }));
 async function saveShikiRate(fields, automatic=false) {
-  if (!state.shikiTarget) { shikiMessage(I18n.t("Сначала выберите запись для сезона."), true); return null; }
+  if (!state.shikiTarget) { shikiMessage(I18n.t("Select an entry for this season first."), true); return null; }
   const providers=syncDestinations();
-  if(!providers.length){ shikiMessage(I18n.t("Выберите сервисы синхронизации."),true);return null; }
+  if(!providers.length){ shikiMessage(I18n.t("Choose sync services."),true);return null; }
   const id=state.shikiTarget, source=state.provider;
   try {
-    shikiMessage(I18n.t("Синхронизируем…"));
+    shikiMessage(I18n.t("Syncing…"));
     const data=await api('/api/lists/rate',{method:'POST',body:{providers,mal_id:id,...fields,automatic}});
     for(const provider of Object.keys(data.results))state.shikiItems[provider]=null;
     const failures=Object.entries(data.errors).map(([provider,error])=>providerLabel(provider)+': '+I18n.translate(error));
@@ -732,7 +788,7 @@ async function saveShikiRate(fields, automatic=false) {
       $('shiki-rate-status').value=rate.status||'planned';
       syncSiteSelect('shiki-score');syncSiteSelect('shiki-rate-status');
     }
-    shikiMessage([success ? I18n.t("Сохранено: {0} ✓",success) : '',...failures].filter(Boolean).join(' · '),failures.length>0);
+    shikiMessage([success ? I18n.t("Saved: {0} ✓",success) : '',...failures].filter(Boolean).join(' · '),failures.length>0);
     return failures.length ? null : (rate || Object.values(data.results)[0]);
   } catch(error){shikiMessage(error.message,true);return null;}
 }
@@ -745,11 +801,11 @@ function episodeNumber() {
 }
 async function markWatched(auto = false) {
   if (!state.shikiStatus[state.provider]?.connected || !state.shikiTarget || !state.episode) {
-    if (!auto) shikiMessage(I18n.t("Выберите серию и запись для сезона."), true);
+    if (!auto) shikiMessage(I18n.t("Choose an episode and an entry for this season."), true);
     return;
   }
   const count = episodeNumber();
-  if (!count) { shikiMessage(I18n.t("Не удалось определить номер серии."), true); return; }
+  if (!count) { shikiMessage(I18n.t("Could not determine the episode number."), true); return; }
   const key = `${syncDestinations().join(',')}:${state.shikiTarget}:${state.episode.id}`;
   if (auto && state.watchedKey === key) return;
   const watched = Math.max(count, Number(state.currentRate?.episodes || 0));
@@ -759,11 +815,11 @@ async function markWatched(auto = false) {
 }
 async function createPlayer() {
   if (state.player) return state.player;
-  if (!window.isSecureContext) throw new Error(I18n.t("Защищённое видео не работает по HTTP-адресу локальной сети. На Windows откройте плеер через SSH-туннель по адресу http://127.0.0.1:8765."));
+  if (!window.isSecureContext) throw new Error(I18n.t("Protected video cannot play over a LAN HTTP address. On Windows, use an SSH tunnel and open http://127.0.0.1:8765."));
   state.fairPlay = typeof window.WebKitMediaKeys === 'function' && window.WebKitMediaKeys.isTypeSupported('com.apple.fps.1_0', 'video/mp4');
   if (state.fairPlay && window.shaka) FairPlaySupport.install(window, shaka);
-  if (typeof navigator.requestMediaKeySystemAccess !== 'function') throw new Error(I18n.t("В этом браузере недоступен DRM. Откройте плеер в Chrome или Firefox с включённым Widevine."));
-  if (!window.shaka || !shaka.Player.isBrowserSupported()) throw new Error(I18n.t("Этот браузер не поддерживает защищённое видео. Попробуйте Chrome или Firefox с включённым DRM."));
+  if (typeof navigator.requestMediaKeySystemAccess !== 'function') throw new Error(I18n.t("DRM is unavailable in this browser. Open the player in Chrome or Firefox with Widevine enabled."));
+  if (!window.shaka || !shaka.Player.isBrowserSupported()) throw new Error(I18n.t("This browser does not support protected video. Try Chrome or Firefox with DRM enabled."));
   state.player = new shaka.Player();
   await state.player.attach(video);
   state.player.configure({
@@ -807,7 +863,7 @@ async function createPlayer() {
       state.recoveringPlayback = true;
       state.playbackRecoveryAttempts++;
       state.recoveryTime = timeAtError;
-      playerMessage(I18n.t("Восстанавливаем соединение и обновляем видео…"));
+      playerMessage(I18n.t("Reconnecting and refreshing the video…"));
       (async () => {
         let online = false;
         const deadline = Date.now() + 180000;
@@ -818,7 +874,7 @@ async function createPlayer() {
             online = response.ok;
           } catch { /* Wi-Fi may still be reconnecting. */ }
         } while (!online && Date.now() < deadline);
-        if (!online) { state.recoveringPlayback = false; playerMessage(I18n.t("Не удалось восстановить связь с сервером. Проверьте Wi-Fi ноутбука.")); return; }
+        if (!online) { state.recoveringPlayback = false; playerMessage(I18n.t("Could not reconnect to the server. Check the laptop’s Wi-Fi connection.")); return; }
         const episodeId = state.episode?.id;
         if (episodeId) await startPlayback(episodeId, Math.max(0, timeAtError - 2));
         state.recoveringPlayback = false;
@@ -829,8 +885,8 @@ async function createPlayer() {
     state.playbackErrorTimer = setTimeout(() => {
       if (video.currentTime > timeAtError + 0.2) return;
       playerMessage(event.detail?.code === 6020
-        ? I18n.t("Браузеру недоступен DRM. Если вы открыли плеер с другого ПК, подключитесь через SSH-туннель и откройте http://127.0.0.1:8765.")
-        : I18n.t("Видео остановилось (код {0}). Попробуйте выбрать серию ещё раз.",event.detail?.code || I18n.t("неизвестен")));
+        ? I18n.t("DRM is unavailable in this browser. From another PC, connect through an SSH tunnel and open http://127.0.0.1:8765.")
+        : I18n.t("Video stopped (code {0}). Try selecting the episode again.",event.detail?.code || I18n.t("unknown")));
     }, 3500);
   });
   state.player.addEventListener('trackschanged', updateQualities);
@@ -853,7 +909,7 @@ function setupAudioOptions(episode) {
   const preferred = localStorage.getItem('crunchy-audio-locale');
   const selected = versions.find((version) => version.audio_locale === preferred) || versions.find((version) => version.guid === episode.id) || versions.find((version) => version.original) || versions[0];
   state.audioLocale = selected?.audio_locale || '';
-  $('audio').innerHTML = versions.map((version) => `<option value="${escapeHtml(version.audio_locale)}">${escapeHtml(audioLabel(version.audio_locale))}${version.original ? I18n.t(" · оригинал") : ''}</option>`).join('');
+  $('audio').innerHTML = versions.map((version) => `<option value="${escapeHtml(version.audio_locale)}">${escapeHtml(audioLabel(version.audio_locale))}${version.original ? I18n.t(" · original") : ''}</option>`).join('');
   $('audio').value = state.audioLocale;
   $('audio-setting-row').classList.toggle('hidden', versions.length < 2);
   updateSettingsSummary();
@@ -874,8 +930,8 @@ async function selectEpisode(id, resumeTime = 0) {
   updateMiniInfo();
   updateNextEpisode();
   $('episode-list').querySelectorAll('.episode-card').forEach((card) => card.classList.toggle('selected', card.dataset.id === id));
-  $('cover-title').textContent = state.episode.title || I18n.t("Серия");
-  $('cover-subtitle').textContent = I18n.t("Серия {0}",episodeNumber());
+  $('cover-title').textContent = state.episode.title || I18n.t("Episode");
+  $('cover-subtitle').textContent = I18n.t("Episode {0}",episodeNumber());
   $('cover-subtitle').classList.add('episode-label');
   setPoster($('cover-image'), state.episode.images?.thumbnail?.[0]?.at(-1)?.source || state.series?.wide || state.series?.poster || '', state.series?.poster || '');
   $('cover-play').classList.remove('hidden'); $('player-cover').classList.remove('hidden'); clearPlayerMessage();
@@ -931,7 +987,7 @@ async function changeFairPlayQuality(height) {
   catch (error) {
     state.fairPlayQuality = previous;
     await reload(previous).catch(() => {});
-    playerMessage(error.message || I18n.t("Не удалось воспроизвести серию."));
+    playerMessage(error.message || I18n.t("Could not play the episode."));
   } finally {
     state.fairPlayQualitySwitching = false;
     $('player-loading').classList.add('hidden');
@@ -981,11 +1037,11 @@ async function startPlayback(id, resumeTime = 0) {
       if (activeSubtitle) await selectSubtitle(String(activeSubtitle.id));
     }
     video.playbackRate = Number($('speed').value);
-    await video.play().catch(() => { $('player-loading').classList.add('hidden'); playerMessage(I18n.t("Видео готово. Нажмите кнопку воспроизведения.")); });
+    await video.play().catch(() => { $('player-loading').classList.add('hidden'); playerMessage(I18n.t("Video is ready. Press play.")); });
     clearInterval(state.keepAlive);
     state.keepAlive = setInterval(() => api('/api/keepalive', { method: 'POST', body: { playhead: video.currentTime || 0 } }).catch(() => {}), 60000);
     return true;
-  } catch (error) { clearAssRenderer(); if (streamOpened) await api('/api/stop', { method: 'POST' }).catch(() => {}); $('player-loading').classList.add('hidden'); $('player-cover').classList.remove('hidden'); $('cover-play').classList.remove('hidden'); playerMessage(error?.code === 6020 ? I18n.t("Браузеру недоступен DRM. На Windows откройте плеер через SSH-туннель по адресу http://127.0.0.1:8765.") : error.message || I18n.t("Не удалось воспроизвести серию.")); return false; }
+  } catch (error) { clearAssRenderer(); if (streamOpened) await api('/api/stop', { method: 'POST' }).catch(() => {}); $('player-loading').classList.add('hidden'); $('player-cover').classList.remove('hidden'); $('cover-play').classList.remove('hidden'); playerMessage(error?.code === 6020 ? I18n.t("DRM is unavailable in this browser. On Windows, open the player through an SSH tunnel at http://127.0.0.1:8765.") : error.message || I18n.t("Could not play the episode.")); return false; }
 }
 async function stopPlayback() { clearAssRenderer(); state.assTracks.clear(); state.assCache.clear(); clearInterval(state.keepAlive); clearTimeout(state.playbackErrorTimer); clearTimeout(state.controlsTimer); $('player-loading').classList.add('hidden'); closeSettings(); if (state.player) await state.player.unload().catch(() => {}); clearSubtitleBlobUrls(); restorePlayer(); await api('/api/stop', { method: 'POST' }).catch(() => {}); }
 function clearAssRenderer() {
@@ -1045,11 +1101,11 @@ async function selectSubtitle(id) {
       let content = state.assCache.get(language);
       if (!content) {
         const response = await fetch(`/api/subtitle?lang=${encodeURIComponent(language)}&raw=1`, { headers: { 'X-Local-Player': '1' } });
-        if (!response.ok) throw new Error(I18n.t("Не удалось загрузить ASS-субтитры."));
+        if (!response.ok) throw new Error(I18n.t("Could not load ASS subtitles."));
         content = await response.text();
         state.assCache.set(language, content);
       }
-      if (content.startsWith('WEBVTT')) throw new Error(I18n.t("Этот файл содержит WebVTT."));
+      if (content.startsWith('WEBVTT')) throw new Error(I18n.t("This file contains WebVTT."));
       if (seq !== state.subtitleSeq) return;
       state.assContent = content;
       const bottom = Math.round(dialogueBottomPercent() * 10) / 10;
@@ -1072,7 +1128,7 @@ function updateQualities() {
   if (!state.player) return;
   const tracks = state.player.getVariantTracks().filter(track => track.height);
   const heights = state.fairPlay ? state.fairPlayQualities || [] : [...new Set(tracks.map(track => track.height))].sort((a, b) => b - a);
-  $('quality').innerHTML = I18n.html('<option value="auto">Авто</option>') + heights.map(height => `<option value="${height}">${height}p</option>`).join('');
+  $('quality').innerHTML = I18n.html('<option value="auto">Auto</option>') + heights.map(height => `<option value="${height}">${height}p</option>`).join('');
   $('quality').value = state.fairPlay ? state.fairPlayQuality || 'auto' : state.player.getConfiguration().abr.enabled ? 'auto' : String(tracks.find(track => track.active)?.height || 'auto');
   updateSettingsSummary();
 }
@@ -1084,8 +1140,8 @@ function updateSubtitles() {
     return (!state.fairPlay || language !== 'und') && language !== 'none' && label !== 'none' && label !== 'null (none)';
   });
   const names = new Intl.DisplayNames([I18n.language], { type: 'language' });
-  $('subtitles').innerHTML = I18n.html('<option value="off">Выключены</option>') + tracks.map((track) => {
-    let label = track.label || track.language || I18n.t("Субтитры");
+  $('subtitles').innerHTML = I18n.html('<option value="off">Off</option>') + tracks.map((track) => {
+    let label = track.label || track.language || I18n.t("Subtitles");
     if (track.language) {
       try { label = names.of(track.language) || label; }
       catch { /* Some Crunchyroll locale codes are not valid Intl languages. */ }
@@ -1097,20 +1153,20 @@ function updateSubtitles() {
   updateSettingsSummary();
 }
 function updateSettingsSummary() {
-  $('quality-summary').textContent = $('quality').selectedOptions[0]?.textContent || I18n.t("Авто");
-  $('audio-summary').textContent = $('audio').selectedOptions[0]?.textContent || I18n.t("Оригинал");
-  $('speed-summary').textContent = $('speed').value === '1' ? I18n.t("Обычная") : $('speed').selectedOptions[0]?.textContent || '1×';
-  $('subtitles-summary').textContent = $('subtitles').value === 'off' ? I18n.t("Выкл.") : $('subtitles').selectedOptions[0]?.textContent || I18n.t("Вкл.");
+  $('quality-summary').textContent = $('quality').selectedOptions[0]?.textContent || I18n.t("Auto");
+  $('audio-summary').textContent = $('audio').selectedOptions[0]?.textContent || I18n.t("Original");
+  $('speed-summary').textContent = $('speed').value === '1' ? I18n.t("Normal") : $('speed').selectedOptions[0]?.textContent || '1×';
+  $('subtitles-summary').textContent = $('subtitles').value === 'off' ? I18n.t("Off") : $('subtitles').selectedOptions[0]?.textContent || I18n.t("On");
   $('subtitle-size-summary').textContent = `${Math.round(state.subtitleScale * 100)}%`;
-  $('subtitle-position-summary').textContent = $('subtitle-position').selectedOptions[0]?.textContent || I18n.t("Ниже");
+  $('subtitle-position-summary').textContent = $('subtitle-position').selectedOptions[0]?.textContent || I18n.t("Lower");
   $('cc-toggle').classList.toggle('active', $('subtitles').value !== 'off');
-  $('cc-toggle').setAttribute('aria-label', $('subtitles').value === 'off' ? I18n.t("Включить субтитры") : I18n.t("Выключить субтитры"));
+  $('cc-toggle').setAttribute('aria-label', $('subtitles').value === 'off' ? I18n.t("Enable subtitles") : I18n.t("Disable subtitles"));
   if (state.settingsSection) renderSettingsOptions();
 }
 function renderSettingsOptions() {
   const select = $(state.settingsSection);
   if (!select) return;
-  $('settings-heading').textContent = ({ quality: I18n.t("Качество"), audio: I18n.t("Озвучка"), speed: I18n.t("Скорость"), subtitles: I18n.t("Субтитры"), 'subtitle-size': I18n.t("Размер субтитров"), 'subtitle-position': I18n.t("Положение субтитров") })[state.settingsSection];
+  $('settings-heading').textContent = ({ quality: I18n.t("Quality"), audio: I18n.t("Audio"), speed: I18n.t("Speed"), subtitles: I18n.t("Subtitles"), 'subtitle-size': I18n.t("Subtitle size"), 'subtitle-position': I18n.t("Subtitle position") })[state.settingsSection];
   $('settings-options').innerHTML = [...select.options].map((option) => `<button class="settings-option${option.value === select.value ? ' selected' : ''}" type="button" role="menuitemradio" aria-checked="${option.value === select.value}" data-value="${escapeHtml(option.value)}"><span class="settings-check">${icon('check')}</span>${escapeHtml(option.textContent)}</button>`).join('');
 }
 function openSettingsSection(section) {
@@ -1192,7 +1248,7 @@ async function remoteInput(input) {
 }
 function remoteLoginError(error) {
   remoteLoginActive = false; clearTimeout(remoteLoginTimer);$('remote-password').value='';
-  $('account-error').textContent = error.message || I18n.t("Окно входа недоступно.");
+  $('account-error').textContent = error.message || I18n.t("The sign-in window is unavailable.");
   $('account-error').classList.remove('hidden');
   $('remote-login-view').classList.add('hidden');
   $('remote-login-card').classList.remove('hidden');
@@ -1204,8 +1260,8 @@ async function pollRemoteLogin(generation) {
     const result = await api('/api/login/frame', {method:'POST',body:{input:{show:remoteOfficialVisible}}});
     if (!remoteLoginActive || generation !== remoteLoginGeneration) return;
     if (result.connected) {remoteLoginActive=false;$('remote-login-view').classList.add('hidden');afterLogin();return;}
-    if (result.status === 'interaction' && !remoteOfficialVisible) $('remote-login-hint').textContent=I18n.t("Вход пока не завершён. Если нужна CAPTCHA или проверка ошибки, нажмите «Открыть окно проверки».");
-    if (result.image && remoteOfficialVisible) {$('remote-official').classList.remove('hidden');$('remote-login-image').src=result.image;$('remote-login-hint').textContent=I18n.t("Нажмите поле на экране и вводите текст. Для повторного открытия клавиатуры нажмите «Клавиатура». Если CAPTCHA повторяется, серверный браузер не принят сервисом.");}
+    if (result.status === 'interaction' && !remoteOfficialVisible) $('remote-login-hint').textContent=I18n.t("Sign-in is not complete. For CAPTCHA or error details, select “Open verification”.");
+    if (result.image && remoteOfficialVisible) {$('remote-official').classList.remove('hidden');$('remote-login-image').src=result.image;$('remote-login-hint').textContent=I18n.t("Tap a field to type. Select “Keyboard” to reopen the keyboard. A repeating CAPTCHA means the service has not accepted the server browser.");}
     remoteLoginTimer = setTimeout(() => pollRemoteLogin(generation),1500);
   } catch (error) {if(remoteLoginActive && generation === remoteLoginGeneration)remoteLoginError(error);}
 }
@@ -1251,15 +1307,15 @@ $('remote-keyboard').addEventListener('click',focusRemoteKeyboard);
 $('remote-fill').addEventListener('click',async () => {
   const email=$('remote-email').value.trim(),password=$('remote-password').value;
   if(!remoteLoginActive || !email || !password) {
-    $('remote-login-hint').textContent=I18n.t("Введите email и пароль.");return;
+    $('remote-login-hint').textContent=I18n.t("Enter your email and password.");return;
   }
   const button=$('remote-fill');button.disabled=true;
   try {
     await remoteInputQueue;
     await api('/api/login/input',{method:'POST',body:{input:{type:'credentials',email,password}}});
-    $('remote-login-hint').textContent=I18n.t("Форма отправлена. Ожидаем подтверждения входа…");
+    $('remote-login-hint').textContent=I18n.t("Form submitted. Waiting for sign-in confirmation…");
   } catch(error) {
-    $('remote-login-hint').textContent=error.message || I18n.t("Не удалось заполнить официальный вход.");
+    $('remote-login-hint').textContent=error.message || I18n.t("Could not fill the official sign-in form.");
   } finally { $('remote-password').value='';button.disabled=false; }
 });
 
@@ -1290,7 +1346,7 @@ $('brand-home').addEventListener('click', () => showView('discover'));
 $('nav-discover').addEventListener('click', () => showView('discover'));
 $('nav-list').addEventListener('click', () => showView('list'));
 $('nav-current').addEventListener('click', resumeLastEpisode);
-$('menu-toggle').addEventListener('click', () => { if (state.view === 'watch' || mobileLayout.matches) setWatchMenu(!document.body.classList.contains('watch-menu-open')); else { state.sidebarCollapsed = !state.sidebarCollapsed; $('sidebar').classList.toggle('collapsed', state.sidebarCollapsed); $('menu-toggle').setAttribute('aria-expanded', String(!state.sidebarCollapsed)); $('menu-toggle').setAttribute('aria-label', state.sidebarCollapsed ? I18n.t("Показать меню") : I18n.t("Скрыть меню")); } });
+$('menu-toggle').addEventListener('click', () => { if (state.view === 'watch' || mobileLayout.matches) setWatchMenu(!document.body.classList.contains('watch-menu-open')); else { state.sidebarCollapsed = !state.sidebarCollapsed; $('sidebar').classList.toggle('collapsed', state.sidebarCollapsed); $('menu-toggle').setAttribute('aria-expanded', String(!state.sidebarCollapsed)); $('menu-toggle').setAttribute('aria-label', state.sidebarCollapsed ? I18n.t("Show menu") : I18n.t("Hide menu")); } });
 $('sidebar-scrim').addEventListener('click', () => setWatchMenu(false));
 $('mini-return').addEventListener('click', () => showView('watch'));
 $('mini-toggle').addEventListener('click', () => { if (video.paused) video.play(); else video.pause(); });
@@ -1303,9 +1359,25 @@ $('season-back').addEventListener('click', () => showView('watch'));
 $('season-play-first').addEventListener('click', () => { if (!state.episodes.length) return; showView('watch'); selectEpisode(state.episodes[0].id); });
 $('list-provider').addEventListener('change', (event) => { setProvider(event.target.value); loadShikiList(); if (state.series) { renderShikiControls(); refreshRatings(); } });
 $('list-refresh').addEventListener('click', () => loadShikiList(true));
+$('list-view-grid')?.addEventListener('click', () => setListViewMode('grid'));
+$('list-view-list')?.addEventListener('click', () => setListViewMode('list'));
+$('list-grid').addEventListener('click', (event) => {
+  const card = event.target.closest('button.list-card, button.list-row');
+  if (card) openSeries(card.dataset.id, Number(card.dataset.mal), card.dataset.english, { seasonId: card.dataset.season });
+});
 $('list-settings').addEventListener('click', showShikiDialog);
 $('list-connect').addEventListener('click', showShikiDialog);
 $('shiki-button').addEventListener('click', showShikiDialog);
+$('dock-discover')?.addEventListener('click', () => $('nav-discover').click());
+$('dock-list')?.addEventListener('click', () => $('nav-list').click());
+$('dock-current')?.addEventListener('click', () => $('nav-current').click());
+$('dock-shiki')?.addEventListener('click', showShikiDialog);
+$('dock-account')?.addEventListener('click', () => $('account-button').click());
+$('mobile-search-toggle')?.addEventListener('click', () => {
+  const open = document.body.classList.toggle('mobile-search-open');
+  $('mobile-search-toggle').setAttribute('aria-expanded', String(open));
+  if (open) setTimeout(() => $('search-input').focus(), 20);
+});
 $('watch-shiki-connect').addEventListener('click', showShikiDialog);
 document.querySelectorAll('.list-tab').forEach((tab) => tab.addEventListener('click', () => { state.listFilter = tab.dataset.status; document.querySelectorAll('.list-tab').forEach((item) => item.classList.toggle('active', item === tab)); loadShikiList(); }));
 $('shiki-provider-select').addEventListener('change', (event) => setProvider(event.target.value));
@@ -1324,10 +1396,10 @@ $('account-button').addEventListener('click', () => { $('account-dialog').showMo
 $('account-dialog').querySelector('form').addEventListener('submit', (event) => event.preventDefault());
 $('shiki-dialog').querySelector('form').addEventListener('submit', (event) => event.preventDefault());
 document.querySelectorAll('dialog .close-button').forEach((button) => button.addEventListener('click', () => button.closest('dialog').close()));
-function afterLogin() { setConnected(true); $('cookie-input').value = ''; $('cookie-file').value = ''; $('cookie-file-label').textContent = I18n.t("Выбрать файл"); $('browser-login-status').classList.add('hidden'); $('extension-login-button').disabled = false; if ($('account-dialog').open) $('account-dialog').close(); if (state.view === 'watch' && state.series && !state.seasons.length) openSeries(state.series.id, state.shikiTarget || state.forcedShikiId, state.forcedShikiTitle); else if (state.currentSeason && !state.episodes.length) loadSeason(state.currentSeason); else if (state.episode) startPlayback(state.episode.id); }
+function afterLogin() { setConnected(true); $('cookie-input').value = ''; $('cookie-file').value = ''; $('cookie-file-label').textContent = I18n.t("Choose file"); $('browser-login-status').classList.add('hidden'); $('extension-login-button').disabled = false; if ($('account-dialog').open) $('account-dialog').close(); if (state.view === 'watch' && state.series && !state.seasons.length) openSeries(state.series.id, state.shikiTarget || state.forcedShikiId, state.forcedShikiTitle); else if (state.currentSeason && !state.episodes.length) loadSeason(state.currentSeason); else if (state.episode) startPlayback(state.episode.id); }
 window.addEventListener('focus', async () => { if (state.connected) return; try { if ((await api('/api/status')).connected) afterLogin(); } catch { /* The server may be restarting. */ } });
 let loginBridgeTimer;
-$('extension-login-button').addEventListener('click', () => { $('account-error').classList.add('hidden'); $('extension-login-button').disabled = true; $('browser-login-status').textContent = I18n.t("Проверяем вход на Crunchyroll…"); $('browser-login-status').classList.remove('hidden'); clearTimeout(loginBridgeTimer); if (loginIntegration === 'tampermonkey') loginBridgeTimer = setTimeout(() => { $('extension-login-button').disabled = false; $('browser-login-status').classList.add('hidden'); $('account-error').textContent = I18n.t('Скрипт Tampermonkey не ответил. Обновите скрипт и перезагрузите страницу.'); $('account-error').classList.remove('hidden'); }, 10000); window.postMessage(loginIntegration === 'tampermonkey' ? JSON.stringify({source: 'crunchy-local-page', type: 'USERSCRIPT_LOGIN'}) : {source: 'crunchy-local-page', type: 'LOGIN'}, location.origin); });
+$('extension-login-button').addEventListener('click', () => { $('account-error').classList.add('hidden'); $('extension-login-button').disabled = true; $('browser-login-status').textContent = I18n.t("Checking Crunchyroll sign-in…"); $('browser-login-status').classList.remove('hidden'); clearTimeout(loginBridgeTimer); if (loginIntegration === 'tampermonkey') loginBridgeTimer = setTimeout(() => { $('extension-login-button').disabled = false; $('browser-login-status').classList.add('hidden'); $('account-error').textContent = I18n.t('The Tampermonkey script did not respond. Update the script and reload the page.'); $('account-error').classList.remove('hidden'); }, 10000); window.postMessage(loginIntegration === 'tampermonkey' ? JSON.stringify({source: 'crunchy-local-page', type: 'USERSCRIPT_LOGIN'}) : {source: 'crunchy-local-page', type: 'LOGIN'}, location.origin); });
 window.addEventListener('message', (event) => {
   if (event.source !== window || event.origin !== location.origin) return;
   let message = event.data;
@@ -1335,14 +1407,14 @@ window.addEventListener('message', (event) => {
   if (message?.source !== 'crunchy-local-extension') return;
   if (['CHECKING', 'WAITING', 'CONNECTING', 'CONNECTED', 'ERROR'].includes(message.type)) clearTimeout(loginBridgeTimer);
   if (message.type === 'READY') { if (message.provider === 'tampermonkey') loginIntegration = 'tampermonkey'; extensionAvailable = true; setConnected(state.connected); }
-  if (message.type === 'CHECKING') $('browser-login-status').textContent = I18n.t("Проверяем доступ Tampermonkey к cookie…");
-  if (message.type === 'WAITING') $('browser-login-status').textContent = I18n.t("Введите логин и пароль на открывшейся странице Crunchyroll. После входа вернитесь сюда.");
-  if (message.type === 'CONNECTING') $('browser-login-status').textContent = I18n.t("Подключаем сеанс Crunchyroll…");
+  if (message.type === 'CHECKING') $('browser-login-status').textContent = I18n.t("Checking Tampermonkey cookie access…");
+  if (message.type === 'WAITING') $('browser-login-status').textContent = I18n.t("Enter your credentials on the Crunchyroll page, then return here.");
+  if (message.type === 'CONNECTING') $('browser-login-status').textContent = I18n.t("Connecting your Crunchyroll session…");
   if (message.type === 'CONNECTED') afterLogin();
-  if (message.type === 'ERROR') { $('extension-login-button').disabled = false; $('browser-login-status').classList.add('hidden'); $('account-error').textContent = I18n.translate(message.message || '') || I18n.t("Не удалось войти в Crunchyroll."); $('account-error').classList.remove('hidden'); }
+  if (message.type === 'ERROR') { $('extension-login-button').disabled = false; $('browser-login-status').classList.add('hidden'); $('account-error').textContent = I18n.translate(message.message || '') || I18n.t("Could not sign in to Crunchyroll."); $('account-error').classList.remove('hidden'); }
 });
 $('connect-button').addEventListener('click', async () => { $('account-error').classList.add('hidden'); $('connect-button').disabled = true; try { await api('/api/connect', { method: 'POST', body: { cookie: $('cookie-input').value.trim() } }); afterLogin(); } catch (error) { $('account-error').textContent = error.message; $('account-error').classList.remove('hidden'); } finally { $('connect-button').disabled = false; } });
-$('cookie-file').addEventListener('change', async (event) => { const file = event.target.files?.[0]; if (!file) return; $('cookie-file-label').textContent = file.name; try { if (file.size > 2_000_000) throw new Error(I18n.t("Файл cookies.txt слишком большой.")); const rows = (await file.text()).split(/\r?\n/).map((line) => line.split('\t')); const token = rows.find((parts) => parts.length > 6 && parts[5] === 'etp_rt')?.[6]; if (!token) throw new Error(I18n.t("В файле не найден cookie etp_rt для crunchyroll.com.")); $('cookie-input').value = token; $('connect-button').click(); } catch (error) { $('account-error').textContent = error.message; $('account-error').classList.remove('hidden'); } });
+$('cookie-file').addEventListener('change', async (event) => { const file = event.target.files?.[0]; if (!file) return; $('cookie-file-label').textContent = file.name; try { if (file.size > 2_000_000) throw new Error(I18n.t("The cookies.txt file is too large.")); const rows = (await file.text()).split(/\r?\n/).map((line) => line.split('\t')); const token = rows.find((parts) => parts.length > 6 && parts[5] === 'etp_rt')?.[6]; if (!token) throw new Error(I18n.t("No etp_rt cookie for crunchyroll.com was found in the file.")); $('cookie-input').value = token; $('connect-button').click(); } catch (error) { $('account-error').textContent = error.message; $('account-error').classList.remove('hidden'); } });
 $('disconnect-button').addEventListener('click', async () => { await stopPlayback(); await api('/api/disconnect', { method: 'POST' }); setConnected(false); $('account-dialog').close(); $('player-cover').classList.remove('hidden'); });
 $('cover-play').addEventListener('click', () => state.episode && selectEpisode(state.episode.id));
 $('play-toggle').addEventListener('click', () => { if (video.paused) { if (state.episode && !state.player?.getAssetUri()) startPlayback(state.episode.id); else video.play(); } else video.pause(); showPlayerControls(); });
@@ -1360,7 +1432,7 @@ $('fullscreen').addEventListener('click', () => {
 });
 video.addEventListener('webkitbeginfullscreen', () => {state.safariNativeFullscreen = true; if (state.assTrackId) state.player?.setTextTrackVisibility(true);});
 video.addEventListener('webkitendfullscreen', () => {state.safariNativeFullscreen = false; if (state.assTrackId) state.player?.setTextTrackVisibility(false); syncFairPlaySubtitleVisibility();});
-$('cc-toggle').addEventListener('click', () => { if ($('subtitles').value === 'off') { const options = [...$('subtitles').options]; const preferred = options.find((option) => (I18n.language==='ru' ? /русск|russian/i : /english|английск/i).test(option.textContent)) || options[1]; if (preferred) $('subtitles').value = preferred.value; } else $('subtitles').value = 'off'; $('subtitles').dispatchEvent(new Event('change')); updateSettingsSummary(); });
+$('cc-toggle').addEventListener('click', () => { if ($('subtitles').value === 'off') { const options = [...$('subtitles').options]; const preferred = options.find((option) => (I18n.language==='ru' ? /русск|russian/i : (I18n.language==='uk' ? /україн|ukrainian/i : /english|английск/i)).test(option.textContent)) || options[1]; if (preferred) $('subtitles').value = preferred.value; } else $('subtitles').value = 'off'; $('subtitles').dispatchEvent(new Event('change')); updateSettingsSummary(); });
 $('settings-toggle').addEventListener('click', () => { const opening = $('settings-menu').classList.contains('hidden'); if (!opening) { closeSettings(); showPlayerControls(); return; } $('settings-menu').classList.remove('hidden'); $('settings-toggle').setAttribute('aria-expanded', 'true'); $('player-frame').classList.add('menu-open'); showPlayerControls(); });
 document.querySelectorAll('.settings-row').forEach((row) => row.addEventListener('click', () => openSettingsSection(row.dataset.setting)));
 $('settings-back').addEventListener('click', () => { state.settingsSection = ''; $('settings-submenu').classList.add('hidden'); $('settings-root').classList.remove('hidden'); });
@@ -1420,31 +1492,31 @@ $('subtitle-position').addEventListener('change', (event) => {
 document.addEventListener('fullscreenchange', updateAssPosition);
 window.addEventListener('resize', updateAssPosition);
 video.addEventListener('timeupdate', () => { rememberEpisode(video.currentTime, true); const progress = video.duration ? video.currentTime / video.duration * 100 : 0; $('seek').value = String(progress); $('seek').style.setProperty('--progress', `${progress}%`); $('mini-progress-fill').style.width = `${progress}%`; $('time-label').textContent = `${formatTime(video.currentTime)} / ${formatTime(video.duration)}`; if (video.currentTime > state.lastMediaTime + 0.2 && !$('player-message').classList.contains('hidden')) clearPlayerMessage(); if (state.playbackRecoveryAttempts && video.currentTime > state.recoveryTime + 30) state.playbackRecoveryAttempts = 0; state.lastMediaTime = video.currentTime; });
-video.addEventListener('play', () => { $('play-toggle').innerHTML = icon('pause'); $('play-toggle').setAttribute('aria-label', I18n.t("Пауза")); updateMiniInfo(); showPlayerControls(); });
-video.addEventListener('pause', () => { $('play-toggle').innerHTML = icon('play_arrow'); $('play-toggle').setAttribute('aria-label', I18n.t("Воспроизвести")); updateMiniInfo(); showPlayerControls(); });
-video.addEventListener('volumechange', () => { $('mute-toggle').innerHTML = icon(video.muted || !video.volume ? 'volume_off' : 'volume_up'); $('mute-toggle').setAttribute('aria-label', video.muted ? I18n.t("Включить звук") : I18n.t("Выключить звук")); });
+video.addEventListener('play', () => { $('play-toggle').innerHTML = icon('pause'); $('play-toggle').setAttribute('aria-label', I18n.t("Pause")); updateMiniInfo(); showPlayerControls(); });
+video.addEventListener('pause', () => { $('play-toggle').innerHTML = icon('play_arrow'); $('play-toggle').setAttribute('aria-label', I18n.t("Play")); updateMiniInfo(); showPlayerControls(); });
+video.addEventListener('volumechange', () => { $('mute-toggle').innerHTML = icon(video.muted || !video.volume ? 'volume_off' : 'volume_up'); $('mute-toggle').setAttribute('aria-label', video.muted ? I18n.t("Unmute") : I18n.t("Mute")); });
 video.addEventListener('waiting', () => { if (!$('player-cover').classList.contains('hidden')) return; $('player-loading').classList.remove('hidden'); });
 video.addEventListener('playing', () => { $('player-loading').classList.add('hidden'); clearPlayerMessage(); showPlayerControls(); });
 video.addEventListener('ended', () => { updateAssEndVisibility(); markWatched(true); const i = state.episodes.findIndex((x) => x.id === state.episode?.id); if (i >= 0 && i < state.episodes.length - 1) selectEpisode(state.episodes[i + 1].id); });
 document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !$('settings-menu').classList.contains('hidden')) { closeSettings(); return; } if (['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName) || $('account-dialog').open || $('shiki-dialog').open) return; if (event.key === '/') { event.preventDefault(); $('search-input').focus(); } if (state.view === 'watch') { if (event.code === 'Space') { event.preventDefault(); $('play-toggle').click(); } if (event.key === 'ArrowLeft') { event.preventDefault(); $('back-ten').click(); } if (event.key === 'ArrowRight') { event.preventDefault(); $('forward-ten').click(); } if (event.key.toLowerCase() === 'f') $('fullscreen').click(); } });
 
 function informationStatus(target, message, retry) {
-  $(target).innerHTML=`<p class="anime-info-status">${escapeHtml(I18n.t(message))}</p>${retry ? `<button class="outline-button info-retry" type="button">${escapeHtml(I18n.t("Повторить загрузку"))}</button>` : ''}`;
+  $(target).innerHTML=`<p class="anime-info-status">${escapeHtml(I18n.t(message))}</p>${retry ? `<button class="outline-button info-retry" type="button">${escapeHtml(I18n.t("Retry"))}</button>` : ''}`;
   $(target).querySelector('.info-retry')?.addEventListener('click',retry);
 }
 function informationMarkup(data) {
   const link=(href,label)=>href ? `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)} ${icon('open_in_new')}</a>` : escapeHtml(label);
-  const facts=[['Студии',data.studios?.join(', ')],['Жанры',data.genres?.join(' · ')],['Дата выхода',data.aired],['Формат',data.kind],['Статус',data.status],['Длительность серии',typeof data.duration==='number' ? I18n.t("{0} мин.",data.duration) : data.duration]];
-  const statuses={tv:'ТВ-сериал',movie:'Фильм',ova:'OVA',ona:'ONA',special:'Спецвыпуск',music:'Музыкальное видео',released:'Вышло',ongoing:'Выходит',anons:'Анонс',finished_airing:'Вышло',currently_airing:'Выходит',not_yet_aired:'Анонс', 'Finished Airing':'Вышло','Currently Airing':'Выходит','Not yet aired':'Анонс'};
-  const scoreTitle=data.source==='Shikimori' ? I18n.t('Средняя оценка пользователей Shikimori') : data.source;
+  const facts=[['Studios',data.studios?.join(', ')],['Genres',data.genres?.join(' · ')],['Release date',data.aired],['Format',data.kind],['Status',data.status],['Episode duration',typeof data.duration==='number' ? I18n.t("{0} min.",data.duration) : data.duration]];
+  const statuses={tv:'TV series',movie:'Movie',ova:'OVA',ona:'ONA',special:'Special',music:'Music video',released:'Finished airing',ongoing:'Currently airing',anons:'Not yet aired',finished_airing:'Finished airing',currently_airing:'Currently airing',not_yet_aired:'Not yet aired', 'Finished Airing':'Finished airing','Currently Airing':'Currently airing','Not yet aired':'Not yet aired'};
+  const scoreTitle=data.source==='Shikimori' ? I18n.t('Average Shikimori user rating') : data.source;
   const scoreLink=data.score==null ? '' : `<a class="rating-link" href="${escapeHtml(data.score_url || data.source_url)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(scoreTitle)}">${escapeHtml(data.source)} <strong>${escapeHtml(data.score.toFixed(2))} / 10</strong></a>`;
   const malScore=data.source==='Shikimori' && data.mal_score!=null ? `<a class="rating-link" href="https://myanimelist.net/anime/${data.id}" target="_blank" rel="noopener noreferrer">MAL <strong>${escapeHtml(data.mal_score.toFixed(2))} / 10</strong></a>` : '';
-  return `<section class="anime-facts"><h2>${escapeHtml(I18n.t("Информация"))}</h2><div class="anime-info-ratings">${scoreLink}${malScore}</div><dl>${facts.filter(([,value])=>value).map(([label,value])=>`<div><dt>${escapeHtml(I18n.t(label))}</dt><dd>${escapeHtml(I18n.t(statuses[value]||value))}</dd></div>`).join('')}</dl><p class="anime-info-source">${escapeHtml(I18n.t("Источник информации"))}: ${link(data.source_url,data.source)}</p></section><section class="anime-characters"><h2>${escapeHtml(I18n.t("Персонажи"))}</h2>${data.character_source==='Shikimori' ? `<p class="anime-info-source">${escapeHtml(I18n.t("Источник информации"))}: Shikimori</p>` : ''}${data.characters?.length ? `<div class="character-grid">${data.characters.map(c=>`<a class="character-card" href="${escapeHtml(c.url || data.source_url)}" target="_blank" rel="noopener noreferrer">${c.image ? `<img class="character-image" src="${escapeHtml(c.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="character-placeholder">${icon('person')}</span>`}<strong>${escapeHtml(c.name)}</strong><small>${escapeHtml(I18n.t(c.role==='Main'?'Главный герой':c.role==='Supporting'?'Второстепенный герой':c.role))}</small></a>`).join('')}</div>` : `<p class="anime-info-status">${escapeHtml(I18n.t(data.warnings?.includes('characters') ? "Персонажи временно недоступны." : "Информация о персонажах пока отсутствует."))}</p>`}</section>`;
+  return `<section class="anime-facts"><h2>${escapeHtml(I18n.t("Information"))}</h2><div class="anime-info-ratings">${scoreLink}${malScore}</div><dl>${facts.filter(([,value])=>value).map(([label,value])=>`<div><dt>${escapeHtml(I18n.t(label))}</dt><dd>${escapeHtml(I18n.t(statuses[value]||value))}</dd></div>`).join('')}</dl><p class="anime-info-source">${escapeHtml(I18n.t("Information source"))}: ${link(data.source_url,data.source)}</p></section><section class="anime-characters"><h2>${escapeHtml(I18n.t("Characters"))}</h2>${data.character_source==='Shikimori' ? `<p class="anime-info-source">${escapeHtml(I18n.t("Information source"))}: Shikimori</p>` : ''}${data.characters?.length ? `<div class="character-grid">${data.characters.map(c=>`<a class="character-card" href="${escapeHtml(c.url || data.source_url)}" target="_blank" rel="noopener noreferrer">${c.image ? `<img class="character-image" src="${escapeHtml(c.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="character-placeholder">${icon('person')}</span>`}<strong>${escapeHtml(c.name)}</strong><small>${escapeHtml(I18n.t(c.role==='Main'?'Main character':c.role==='Supporting'?'Supporting character':c.role))}</small></a>`).join('')}</div>` : `<p class="anime-info-status">${escapeHtml(I18n.t(data.warnings?.includes('characters') ? "Characters are temporarily unavailable." : "Character information is not available yet."))}</p>`}</section>`;
 }
 function applyInformationHero(prefix, data) {
   if(data.title)$(prefix+'-title').textContent=data.title;
   if(data.description)$(prefix+'-description').textContent=data.description;
-  $(prefix+'-meta').textContent=[data.aired?.slice(0,4),data.episodes ? I18n.t("{0} серий",data.episodes) : '',data.genres?.join(' · ')].filter(Boolean).join(' · ');
+  $(prefix+'-meta').textContent=[data.aired?.slice(0,4),data.episodes ? I18n.t("{0} episodes",data.episodes) : '',data.genres?.join(' · ')].filter(Boolean).join(' · ');
   if(data.poster)setPoster($(prefix+'-poster'),data.poster,$(prefix+'-poster').src);
 }
 async function openAnimeInformation(id) {
@@ -1455,7 +1527,7 @@ async function openAnimeInformation(id) {
     state.infoSeries=series;
     $('info-title').textContent=series.title;
     $('info-meta').textContent=[series.year,...(series.genres || [])].filter(Boolean).join(' · ');
-    $('info-description').textContent=series.description || I18n.t("Описание пока недоступно.");
+    $('info-description').textContent=series.description || I18n.t("Description is not available yet.");
     setPoster($('info-poster'),series.poster,series.wide);
     showView('info');
     await loadAnimeInformation();
@@ -1464,27 +1536,27 @@ async function openAnimeInformation(id) {
 async function loadAnimeInformation() {
   const series=state.infoSeries,seq=++state.infoSeq;
   if(!series)return;
-  informationStatus('info-details',"Загружаем информацию об аниме…");
+  informationStatus('info-details',"Loading anime information…");
   try {
     const data=await api('/api/anime-info?'+new URLSearchParams({series:series.id,mal_id:series.mal_id || 0,lang:I18n.language}));
     if(seq!==state.infoSeq || state.infoSeries?.id!==series.id)return;
-    if(data.matched===false){informationStatus('info-details',"Для этого аниме пока не найдено соответствие MAL/Shikimori.");return;}
+    if(data.matched===false){informationStatus('info-details',"This anime has not been matched to MAL/Shikimori yet.");return;}
     state.infoSeries.mal_id=data.id;
     applyInformationHero('info',data);$('info-details').innerHTML=informationMarkup(data);
-  } catch {if(seq===state.infoSeq)informationStatus('info-details',"Не удалось загрузить дополнительную информацию. Просмотр остаётся доступен.",loadAnimeInformation);}
+  } catch {if(seq===state.infoSeq)informationStatus('info-details',"Additional information could not be loaded. You can still watch the anime.",loadAnimeInformation);}
 }
 function seasonInformationId(){return state.shikiTarget || state.seasonRatingId || 0;}
 async function loadSeasonInformation() {
   const season=state.currentSeason,id=seasonInformationId(),seq=++state.seasonInfoSeq;
   state.seasonInfo=null;
-  if(!id){informationStatus('season-details',"Для этого сезона пока не найдено соответствие MAL/Shikimori.");return;}
-  informationStatus('season-details',"Загружаем информацию об аниме…");
+  if(!id){informationStatus('season-details',"This season has not been matched to MAL/Shikimori yet.");return;}
+  informationStatus('season-details',"Loading anime information…");
   try {
     const data=await api('/api/anime-info?'+new URLSearchParams({mal_id:id,lang:I18n.language}));
     if(seq!==state.seasonInfoSeq || state.currentSeason!==season || seasonInformationId()!==id)return;
     state.seasonInfo={season,id,data};applyInformationHero('season-page',data);
     $('season-details').innerHTML=informationMarkup(data);
-  } catch {if(seq===state.seasonInfoSeq)informationStatus('season-details',"Не удалось загрузить дополнительную информацию. Просмотр остаётся доступен.",loadSeasonInformation);}
+  } catch {if(seq===state.seasonInfoSeq)informationStatus('season-details',"Additional information could not be loaded. You can still watch the anime.",loadSeasonInformation);}
 }
 $('info-back').addEventListener('click',()=>showView('discover'));
 $('info-watch').addEventListener('click',()=>state.infoSeries && openSeries(state.infoSeries.id,state.infoSeries.mal_id || 0));
@@ -1493,7 +1565,7 @@ async function boot() {
   $('nav-current').disabled = !CrunchyResume.read(localStorage);
   const route = new URLSearchParams(location.search);
   setProvider(state.provider);
-  await Promise.allSettled([loadFilters(), refreshShikiStatus(), api('/api/status').then((data) => { setConnected(data.connected); state.catalogVersion=data.catalog_version; $('catalog-count').textContent = I18n.t("{0} аниме",data.catalog_count.toLocaleString(I18n.locale)); })]);
+  await Promise.allSettled([loadFilters(), refreshShikiStatus(), api('/api/status').then((data) => { setConnected(data.connected); state.catalogVersion=data.catalog_version; $('catalog-count').textContent = I18n.t("{0} anime",data.catalog_count.toLocaleString(I18n.locale)); })]);
   const redirect = route.get('shiki');
   if (['one','rip','mal'].includes(redirect)) { setProvider(redirect); history.replaceState(null, '', '/'); await refreshShikiStatus().catch(() => {}); showView('list'); if (state.shikiStatus[redirect]?.error) showShikiDialog(); }
   loadFeatured();
@@ -1521,7 +1593,7 @@ async function checkCatalogVersion() {
     if(info.version===state.catalogVersion)return;
     state.catalogVersion=info.version;
     state.shikiItems={one:null,rip:null,mal:null};
-    $('catalog-count').textContent=I18n.t("{0} аниме",info.count.toLocaleString(I18n.locale));
+    $('catalog-count').textContent=I18n.t("{0} anime",info.count.toLocaleString(I18n.locale));
     await loadFilters();
     if(state.view==='discover'){await search();await loadFeatured();}
     else if(state.view==='list')await loadShikiList();

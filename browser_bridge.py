@@ -113,17 +113,17 @@ class BrowserBridge:
                 self.process.stdin.flush()
                 if not select.select([self.process.stdout], [], [], 15)[0]:
                     self.close()
-                    raise RuntimeError("Окно входа не ответило. Начните вход заново.")
+                    raise RuntimeError("The sign-in window did not respond. Start sign-in again.")
                 message = json.loads(self.process.stdout.readline())
                 if message.get("id") != job_id:
                     self.close()
-                    raise RuntimeError("Окно входа потеряло соединение. Начните заново.")
+                    raise RuntimeError("The sign-in window lost its connection. Start again.")
                 if message.get("error"):
                     raise RuntimeError(message["error"])
                 return message.get("result") or {}
             except (BrokenPipeError, OSError, ValueError):
                 self.close()
-                raise RuntimeError("Окно входа потеряло соединение. Начните заново.") from None
+                raise RuntimeError("The sign-in window lost its connection. Start again.") from None
 
     def request(self, method="GET", path=None, headers=None, data=None, cookie="", device_id=""):
         clean_headers = {key: value for key, value in (headers or {}).items()
@@ -148,13 +148,13 @@ class BrowserBridge:
                                                          "options": options, "script": WEB_SCRIPT}) + "\n")
                     self.process.stdin.flush()
                     if not select.select([self.process.stdout], [], [], 45)[0]:
-                        raise TimeoutError("Истекло время ожидания скрытого Chromium.")
+                        raise TimeoutError("The background Chromium browser timed out.")
                     line = self.process.stdout.readline()
                     if not line:
-                        raise RuntimeError("Скрытый Chromium завершился без ответа.")
+                        raise RuntimeError("Background Chromium exited without responding.")
                     message = json.loads(line)
                     if message.get("id") != job_id:
-                        raise RuntimeError("Скрытый Chromium вернул ответ на другой запрос.")
+                        raise RuntimeError("Background Chromium returned a response to another request.")
                     if message.get("error"):
                         raise RuntimeError(message["error"])
                     result = message["result"]
@@ -162,9 +162,9 @@ class BrowserBridge:
                 except (BrokenPipeError, OSError, TimeoutError, ValueError) as error:
                     self.close()
                     if attempt:
-                        raise RuntimeError("Скрытый Chromium не выполнил запрос: " + str(error)[:160]) from None
+                        raise RuntimeError("Background Chromium could not complete the request: " + str(error)[:160]) from None
         if result["authStatus"] >= 400 or not result["authData"].get("profile_id") and cookie:
             if result.get("authChallenge") == "challenge":
                 raise RuntimeError("Crunchyroll запросил проверку в отдельном Chrome. Попробуйте другую сеть.")
-            raise RuntimeError("Crunchyroll не принял сохранённый вход. Подключите аккаунт заново.")
+            raise RuntimeError("Crunchyroll rejected the saved session. Connect your account again.")
         return result["authData"], BrowserResponse(result["response"]) if result.get("response") else None

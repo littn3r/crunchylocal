@@ -1,4 +1,5 @@
 """Cached public anime information from Shikimori RIP and MAL via Jikan."""
+import html
 import re
 import threading
 import time
@@ -30,6 +31,14 @@ class PlainText(HTMLParser):
 def plain(value):
     parser=PlainText();parser.feed(str(value or ''))
     return re.sub(r'\n[ \t]*\n+', '\n\n', ''.join(parser.parts)).strip()
+
+def unescape_text(value):
+    text=str(value or '')
+    for _ in range(2):
+        decoded=html.unescape(text)
+        if decoded==text:break
+        text=decoded
+    return text.strip()
 
 def url(value, base='https://shikimori.rip'):
     value=urljoin(base,str(value or '')) if value else ''
@@ -98,11 +107,11 @@ def normalize_shiki(data, roles, anime_id, rating=None, base='https://shikimori.
         c=role.get('character') or {}
         if not c.get('id'):continue
         image=c.get('image') or {}
-        characters.append({'id':c['id'],'name':c.get('russian') or c.get('name') or '',
+        characters.append({'id':c['id'],'name':unescape_text(c.get('russian') or c.get('name') or ''),
             'image':image_url(image.get('original') or image.get('preview'),base),'url':url(c.get('url'),base),
             'role':(role.get('roles_russian') or role.get('roles') or [''])[0]})
     return {'id':anime_id,'source':'Shikimori','source_url':url(data.get('url') or f'/animes/{anime_id}',base),
-        'title':data.get('russian') or data.get('name') or '',
+        'title':unescape_text(data.get('russian') or data.get('name') or ''),
         'description':plain(data.get('description_html') or data.get('description')),
         'studios':names(data.get('studios')),'genres':names(data.get('genres'),True),
         'score':rating,'mal_score':score(data.get('score')),'episodes':data.get('episodes'),
@@ -115,11 +124,11 @@ def normalize_mal(data, roles, anime_id):
     for role in sorted(roles,key=lambda r:r.get('role')!='Main'):
         c=role.get('character') or {}
         if not c.get('mal_id'):continue
-        characters.append({'id':c['mal_id'],'name':c.get('name') or '',
+        characters.append({'id':c['mal_id'],'name':unescape_text(c.get('name') or ''),
             'image':url((c.get('images',{}).get('jpg') or {}).get('image_url')),
             'url':url(c.get('url')),'role':role.get('role') or ''})
     return {'id':anime_id,'source':'MyAnimeList','source_url':f'https://myanimelist.net/anime/{anime_id}',
-        'title':data.get('title_english') or data.get('title') or '',
+        'title':unescape_text(data.get('title_english') or data.get('title') or ''),
         'description':plain(data.get('synopsis')),'studios':names(data.get('studios')),
         'genres':names((data.get('genres') or [])+(data.get('themes') or [])),
         'score':score(data.get('score')),'episodes':data.get('episodes'),
@@ -144,7 +153,7 @@ def mal_character_rows(markup):
         source=re.sub(r'/r/\d+x\d+/', '/', source).split('?')[0]
         block=markup[match.end():match.end()+2500].split('<td align="right"',1)[0]
         role='Main' if re.search(r'\bMain(?:&nbsp;|\s|<)',block) else 'Supporting'
-        rows.append({'role':role,'character':{'mal_id':character_id,'name':attrs.get('alt') or '',
+        rows.append({'role':role,'character':{'mal_id':character_id,'name':unescape_text(attrs.get('alt') or ''),
             'url':match.group(1),'images':{'jpg':{'image_url':source}}}})
         seen.add(character_id)
     return rows

@@ -74,18 +74,18 @@ def cr_request(method, path, headers=None, data=None, cookies=None):
         response = requests.request(method, API + path, headers=headers or {}, data=data,
                                     cookies=cookies or {}, impersonate="chrome", timeout=30)
     except Exception:
-        raise RuntimeError("Не удалось связаться с Crunchyroll.") from None
+        raise RuntimeError("Could not connect to Crunchyroll.") from None
     if response.status_code >= 400:
         if response.headers.get("cf-mitigated") == "challenge":
-            raise RuntimeError("Crunchyroll отклонил прямой запрос проверкой Cloudflare.")
+            raise RuntimeError("A Cloudflare challenge blocked the direct Crunchyroll request.")
         try:
             code = response.json().get("error", "")
         except Exception:
             code = ""
         if code == "invalid_grant":
-            raise RuntimeError("Сессия Crunchyroll истекла. Войдите повторно.")
+            raise RuntimeError("Your Crunchyroll session expired. Sign in again.")
         if response.status_code == 420 and path.startswith("/playback/"):
-            raise RuntimeError("Достигнут лимит одновременных просмотров Crunchyroll. Закройте другие воспроизведения и попробуйте снова через несколько минут.")
+            raise RuntimeError("Crunchyroll’s concurrent stream limit was reached. Stop other streams and try again in a few minutes.")
         raise RuntimeError("Crunchyroll: HTTP %s%s" % (response.status_code, " (" + str(code) + ")" if code else ""))
     return response
 
@@ -102,7 +102,7 @@ def call_cr(path, method="GET", body=None, headers=None, authenticated=False, ra
                               cookies={"etp_rt": State.cookie} if authenticated else None)
         return response.content if raw else (response.json() if response.content else {})
     except RuntimeError as error:
-        if authenticated and State.cookie and "проверкой Cloudflare" in str(error):
+        if authenticated and State.cookie and "cloudflare challenge" in str(error).lower():
             State.browser_required = True
             return browser_call_cr(path, method, body, headers, raw)
         raise
@@ -126,7 +126,7 @@ def browser_call_cr(path, method, body, headers, raw):
             if response.headers.get("cf-mitigated") == "challenge":
                 raise RuntimeError("Crunchyroll запросил дополнительную проверку. Попробуйте другую сеть.")
             if response.status_code == 420 and path.startswith("/playback/"):
-                raise RuntimeError("Достигнут лимит одновременных просмотров Crunchyroll. Закройте другие воспроизведения и попробуйте снова через несколько минут.")
+                raise RuntimeError("Crunchyroll’s concurrent stream limit was reached. Stop other streams and try again in a few minutes.")
             raise RuntimeError("Crunchyroll: HTTP %s" % response.status_code)
         return response.content if raw else (response.json() if response.content else {})
 
@@ -135,7 +135,7 @@ def get_token(authenticated=False):
     with State.lock:
         if authenticated:
             if not State.cookie:
-                raise RuntimeError("Подключите аккаунт Crunchyroll в настройках.")
+                raise RuntimeError("Connect your Crunchyroll account in settings.")
             if State.access_token and State.access_until > time.time() + 30:
                 return State.access_token
             if State.browser_required:
@@ -171,9 +171,9 @@ def get_token(authenticated=False):
         result = cr_request("POST", "/auth/v1/token", headers=headers, data=data, cookies=cookies).json()
         token = result.get("access_token")
         if not token:
-            raise RuntimeError("Crunchyroll не выдал токен доступа.")
+            raise RuntimeError("Crunchyroll did not issue an access token.")
         if authenticated and not result.get("profile_id"):
-            raise RuntimeError("Вход на Crunchyroll ещё не завершён. Выберите профиль в открытом окне.")
+            raise RuntimeError("Crunchyroll sign-in is not complete. Select a profile in the sign-in window.")
         until = time.time() + int(result.get("expires_in", 300))
         if authenticated:
             State.access_token, State.access_until = token, until
@@ -294,10 +294,10 @@ def close_active_streams():
 def safe_media_url(url):
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.port not in (None, 443):
-        raise RuntimeError("Недопустимый адрес видеопотока.")
+        raise RuntimeError("Invalid video stream URL.")
     for item in socket.getaddrinfo(parsed.hostname, 443, type=socket.SOCK_STREAM):
         if not ipaddress.ip_address(item[4][0]).is_global:
-            raise RuntimeError("Недопустимый адрес видеопотока.")
+            raise RuntimeError("Invalid video stream URL.")
     return url
 
 
@@ -408,7 +408,7 @@ def ass_to_vtt(source):
             if caption:
                 cues.append("%s --> %s %s\n%s" % (start, end, position(row, caption), caption))
     if not cues:
-        raise RuntimeError("В файле субтитров нет читаемых реплик.")
+        raise RuntimeError("No readable dialogue was found in the subtitle file.")
     return ("WEBVTT\n\n" + "\n\n".join(cues) + "\n").encode("utf-8")
 
 
@@ -450,9 +450,15 @@ class Handler(BaseHTTPRequestHandler):
             State.stream_token = stream.get("token", "")
             State.subtitles = stream.get("subtitles", {})
             self.initial_stream = (State.stream_id, State.stream_token)
+        cr_state = {k: getattr(State, k, None) for k in ("cookie", "access_token", "access_until", "anon_token", "anon_until", "device_id", "sid", "browser_required")}
+        def load_seasons(series_id):
+            if State.cookie != cr_state["cookie"] or (not State.anon_token and cr_state["anon_token"]) or getattr(State, "sid", None) != cr_state["sid"]:
+                for k, v in cr_state.items():
+                    setattr(State, k, v)
+            return cms('series/%s/seasons' % series_id)
         self.shiki = ShikimoriBridge(ROOT, self.catalog.by_mal_id, self.catalog.items,
                                      accounts=self.original_accounts, oauth_states=OAUTH_STATES,
-                                     user_caches=caches,season_loader=lambda series_id: cms('series/%s/seasons' % series_id))
+                                     user_caches=caches,season_loader=load_seasons)
         self.mal = MALBridge(ROOT, self.shiki, self.original_mal, MAL_OAUTH_STATES, caches)
         self.context_ready = True
 
@@ -583,8 +589,8 @@ class Handler(BaseHTTPRequestHandler):
             except RuntimeError:
                 self.bytes_response(('<!doctype html>'
                     '<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
-                    '<title>Вход в Shikimori не завершён</title><script src="/i18n.js"></script></head>'
-                    '<body><h1>Вход в Shikimori не завершён</h1><a href="/">Вернуться на главную</a></body></html>'
+                    '<title>Shikimori sign-in was not completed</title><script src="/i18n.js"></script></head>'
+                    '<body><h1>Shikimori sign-in was not completed</h1><a href="/">Return to home</a></body></html>'
                     ).encode("utf-8"), "text/html; charset=utf-8", 400)
                 return
             self.send_response(303)
@@ -594,7 +600,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.startswith("/api/"):
             if not self.authorized() and not self.native_media_authorized(path):
-                self.json_response({"error": "Недоступный запрос."}, 403)
+                self.json_response({"error": "Request not allowed."}, 403)
                 return
             try:
                 self.api_get(path)
@@ -619,13 +625,13 @@ class Handler(BaseHTTPRequestHandler):
             with State.lock:
                 subtitle = State.subtitles.get(language)
             if not subtitle or not subtitle.get("url"):
-                raise RuntimeError("Субтитры не найдены.")
+                raise RuntimeError("Subtitles not found.")
             url = safe_media_url(subtitle["url"])
             response = requests.get(url, headers={"Authorization": "Bearer " + get_token(True),
                                                   "Referer": "https://static.crunchyroll.com/"},
                                     impersonate="chrome", timeout=30)
             if response.status_code != 200 or len(response.content) > 8 * 1024 * 1024:
-                raise RuntimeError("Не удалось загрузить субтитры.")
+                raise RuntimeError("Could not load subtitles.")
             if subtitle.get("format", "").lower() == "vtt" or response.content.startswith(b"WEBVTT"):
                 payload = response.content
             elif (query.get("raw") or [""])[0] == "1":
@@ -661,7 +667,7 @@ class Handler(BaseHTTPRequestHandler):
             query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
             url = (query.get("url") or [""])[0]
             if len(url) > 4000:
-                raise RuntimeError("Слишком длинный адрес видеопотока.")
+                raise RuntimeError("The video stream URL is too long.")
             safe_media_url(url)
             for _ in range(5):
                 headers = {"Referer": "https://static.crunchyroll.com/"}
@@ -678,10 +684,10 @@ class Handler(BaseHTTPRequestHandler):
                     url = safe_media_url(urllib.parse.urljoin(url, response.headers.get("Location", "")))
                     continue
                 if response.status_code >= 400:
-                    raise RuntimeError("Видеосервер вернул HTTP %s." % response.status_code)
+                    raise RuntimeError("The video server returned HTTP %s." % response.status_code)
                 payload = response.content
                 if len(payload) > 32 * 1024 * 1024:
-                    raise RuntimeError("Сегмент видео слишком большой.")
+                    raise RuntimeError("The video segment is too large.")
                 self.send_response(response.status_code)
                 self.send_header("Content-Type", response.headers.get("Content-Type", "application/octet-stream"))
                 self.send_header("Content-Length", str(len(payload)))
@@ -692,7 +698,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(payload)
                 break
             else:
-                raise RuntimeError("Слишком много перенаправлений видеопотока.")
+                raise RuntimeError("Too many video stream redirects.")
         elif path == "/api/status":
             self.json_response({"connected": bool(State.cookie), "catalog_count": len(self.catalog.items), "catalog_version": self.catalog.version,
                                 "shikimori": self.shiki.status()})
@@ -785,7 +791,7 @@ class Handler(BaseHTTPRequestHandler):
             self.valid_id(item_id)
             source = self.catalog.by_id.get(item_id)
             if not source:
-                self.json_response({"error": "Сериал не найден."}, 404)
+                self.json_response({"error": "Series not found."}, 404)
                 return
             genres = set(source.get("genres") or [])
             def related_score(item):
@@ -802,7 +808,7 @@ class Handler(BaseHTTPRequestHandler):
             item_id = path.split("/")[3]
             self.valid_id(item_id)
             if item_id not in self.catalog.by_id:
-                self.json_response({"error": "Сериал не найден."}, 404)
+                self.json_response({"error": "Series not found."}, 404)
             else:
                 self.json_response(crunchy_rating(item_id))
         elif path.startswith("/api/series/") and path.endswith("/seasons"):
@@ -822,30 +828,30 @@ class Handler(BaseHTTPRequestHandler):
         elif path.startswith("/api/series/"):
             item_id = path.split("/")[3]
             self.valid_id(item_id)
-            self.json_response(self.catalog.by_id.get(item_id) or {"error": "Сериал не найден."}, 200 if item_id in self.catalog.by_id else 404)
+            self.json_response(self.catalog.by_id.get(item_id) or {"error": "Series not found."}, 200 if item_id in self.catalog.by_id else 404)
         else:
-            self.json_response({"error": "Не найдено."}, 404)
+            self.json_response({"error": "Not found."}, 404)
 
     def valid_id(self, value):
         if not ID_PATTERN.fullmatch(value):
-            raise RuntimeError("Некорректный идентификатор.")
+            raise RuntimeError("Invalid identifier.")
 
     def read_body(self, limit=4096):
         length = int(self.headers.get("Content-Length", "0"))
         if length < 0 or length > limit:
-            raise RuntimeError("Слишком большой запрос.")
+            raise RuntimeError("The request is too large.")
         return self.rfile.read(length)
 
     def do_POST(self):
         if not self.authorized() and not self.authorized_stop_beacon():
-            self.json_response({"error": "Недоступный запрос."}, 403)
+            self.json_response({"error": "Request not allowed."}, 403)
             return
         self.init_context()
         path = urllib.parse.urlsplit(self.path).path
         try:
             if path in ("/api/login/start", "/api/login/frame", "/api/login/input", "/api/login/cancel"):
                 if not self.public_origin().startswith("https://") and self.headers.get("Host", "").split(":")[0] not in ("localhost", "127.0.0.1"):
-                    self.json_response({"error": "Для входа откройте плеер через HTTPS."}, 400)
+                    self.json_response({"error": "Open the player over HTTPS to sign in."}, 400)
                     return
                 action = path.rsplit("/", 1)[-1]
                 if action == "start":
@@ -857,7 +863,7 @@ class Handler(BaseHTTPRequestHandler):
                             else: LOGIN_ATTEMPTS.pop(key, None)
                         attempts = LOGIN_ATTEMPTS.setdefault(self.client_address[0], [])
                         if len(attempts) >= 5:
-                            self.json_response({"error": "Слишком много попыток входа. Подождите 5 минут."}, 429)
+                            self.json_response({"error": "Too many sign-in attempts. Wait 5 minutes."}, 429)
                             return
                         attempts.append(now)
                 body = json.loads(self.read_body(8192) or b"{}")
@@ -877,7 +883,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/connect":
                 cookie = json.loads(self.read_body()).get("cookie", "").strip()
                 if not cookie or len(cookie) > 4096 or not re.fullmatch(r"[A-Za-z0-9._~%+-]+", cookie):
-                    raise RuntimeError("Вставьте значение cookie etp_rt.")
+                    raise RuntimeError("Paste the etp_rt cookie value.")
                 with AUTH_REFRESH_LOCK:
                     auth, _ = BROWSER.request(cookie=cookie, device_id=State.device_id)
                     State.cookie = auth.get("refresh_token") or cookie
@@ -888,7 +894,7 @@ class Handler(BaseHTTPRequestHandler):
                         AUTH_LATEST[self.sid] = {"cookie": State.cookie, "until": time.time() + 3600}
                 self.json_response({"connected": True})
             elif path == "/api/browser-login/start":
-                raise RuntimeError("На общем сервере подключите собственную сессию через cookies.txt.")
+                raise RuntimeError("On a shared server, import your own session through cookies.txt.")
             elif path == "/api/browser-login/cancel":
                 State.browser_login_cancel.set()
                 self.json_response({"ok": True})
@@ -926,7 +932,7 @@ class Handler(BaseHTTPRequestHandler):
                 if platform not in ("firefox", "safari"): raise RuntimeError("Unsupported playback platform.")
                 data = call_cr("/playback/v3/%s/web/%s/play" % (item_id, platform), authenticated=True)
                 if not data.get("url") or not data.get("token"):
-                    raise RuntimeError(data.get("error") or "Crunchyroll не вернул ссылку на видео.")
+                    raise RuntimeError(data.get("error") or "Crunchyroll did not return a video URL.")
                 with State.lock:
                     State.stream_id, State.stream_token = item_id, data["token"]
                     State.subtitles = data.get("subtitles") or {}
@@ -959,7 +965,7 @@ class Handler(BaseHTTPRequestHandler):
                 with State.lock:
                     episode, token = State.stream_id, State.stream_token
                 if not episode or not token:
-                    raise RuntimeError("Видеосеанс не запущен.")
+                    raise RuntimeError("No video session is active.")
                 challenge = self.read_body(1024 * 1024)
                 payload = call_cr("/license/v1/license/widevine", method="POST", body=challenge, authenticated=True, headers={
                     "Content-Type": "application/octet-stream",
@@ -969,10 +975,10 @@ class Handler(BaseHTTPRequestHandler):
                     "Referer": "https://static.crunchyroll.com/",
                 })
                 if not payload.get("license"):
-                    raise RuntimeError("Crunchyroll не вернул лицензию видео.")
+                    raise RuntimeError("Crunchyroll did not return a video license.")
                 self.bytes_response(base64.b64decode(payload["license"]))
             else:
-                self.json_response({"error": "Не найдено."}, 404)
+                self.json_response({"error": "Not found."}, 404)
         except Exception as error:
             self.json_response({"error": str(error)}, 502)
 
@@ -984,12 +990,12 @@ def main():
     port = int(os.environ.get("CRUNCHY_LOCAL_PORT", "8765"))
     bind = os.environ.get("CRUNCHY_LOCAL_BIND", "127.0.0.1")
     if bind not in ("127.0.0.1", "0.0.0.0"):
-        raise ValueError("Некорректный адрес сервера.")
+        raise ValueError("Invalid server address.")
     lan_ip = os.environ.get("CRUNCHY_LOCAL_LAN_IP", "").strip()
     if lan_ip and lan_ip != "127.0.0.1":
         address = ipaddress.ip_address(lan_ip)
         if address.version != 4 or not address.is_private or address.is_loopback:
-            raise ValueError("Укажите частный IPv4-адрес локальной сети.")
+            raise ValueError("Specify a private LAN IPv4 address.")
     server = ThreadingHTTPServer((bind, port), Handler)
     lan_server = None
     if lan_ip and lan_ip != "127.0.0.1" and bind != "0.0.0.0":

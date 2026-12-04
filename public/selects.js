@@ -11,11 +11,11 @@ I18n.apply(document);
   };
   const labelFor = (select) => select.getAttribute('aria-label') ||
     document.querySelector(`label[for="${select.id}"]`)?.textContent?.trim() ||
-    select.closest('label')?.firstChild?.textContent?.trim() || I18n.t("Выбор");
+    select.closest('label')?.firstChild?.textContent?.trim() || I18n.t("Selection");
   const sync = (select) => {
     const control = controls.get(select);
     if (!control) return;
-    control.value.textContent = select.selectedOptions[0]?.textContent || I18n.t("Выберите");
+    control.value.textContent = select.selectedOptions[0]?.textContent || I18n.t("Select");
     if (opened === control) control.render();
   };
   window.syncSiteSelect = (id) => sync(document.getElementById(id));
@@ -48,8 +48,8 @@ I18n.apply(document);
     const search = document.createElement('input');
     search.className = 'site-select-search';
     search.type = 'search';
-    search.placeholder = I18n.t("Поиск в списке");
-    search.setAttribute('aria-label', I18n.t("Поиск в списке"));
+    search.placeholder = I18n.t("Search this list");
+    search.setAttribute('aria-label', I18n.t("Search this list"));
     const list = document.createElement('div');
     list.className = 'site-select-options';
     list.setAttribute('role', 'listbox');
@@ -86,7 +86,7 @@ I18n.apply(document);
         });
         list.append(item);
       }
-      if (!matches.length) { const empty = document.createElement('p'); empty.className = 'site-select-empty'; empty.textContent = I18n.t("Ничего не найдено"); list.append(empty); }
+      if (!matches.length) { const empty = document.createElement('p'); empty.className = 'site-select-empty'; empty.textContent = I18n.t("Nothing found"); list.append(empty); }
       search.hidden = options.length < 12;
     }};
     controls.set(select, control);
