@@ -688,7 +688,7 @@ async function loadShikiList(force = false) {
   $('list-message').classList.toggle('hidden', !connected);
   updateListViewToggle();
   if (!connected) { $('list-count').textContent = ''; return; }
-  $('list-message').textContent = I18n.t("Loading your list…");
+  $('list-message').innerHTML = `<div class="list-loading"><div class="list-loading-bar"><span></span></div><span class="list-loading-text">${escapeHtml(I18n.t("Loading your list…"))}</span></div>`;
   try {
     const data = await fetchShikiItems(provider, force);
     if (provider !== state.provider) return;
