@@ -7,6 +7,26 @@ import time
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 from curl_cffi import requests
+_ORIG_REQUESTS_POST = requests.post
+_ORIG_REQUESTS_REQUEST = requests.request
+_HTTP_LOCAL = threading.local()
+
+def _http_session():
+    session = getattr(_HTTP_LOCAL, 'session', None)
+    if session is None:
+        session = requests.Session()
+        _HTTP_LOCAL.session = session
+    return session
+
+def _http_post(url, **kwargs):
+    if requests.post is not _ORIG_REQUESTS_POST:
+        return requests.post(url, **kwargs)
+    return _http_session().post(url, **kwargs)
+
+def _http_request(method, url, **kwargs):
+    if requests.request is not _ORIG_REQUESTS_REQUEST:
+        return requests.request(method, url, **kwargs)
+    return _http_session().request(method, url, **kwargs)
 
 OAUTH_LOCK = threading.RLock()
 STATUSES = {'planned':'plan_to_watch', 'watching':'watching', 'completed':'completed', 'on_hold':'on_hold', 'dropped':'dropped'}
@@ -39,7 +59,7 @@ class MALBridge:
         payload={'client_id':self.app.get('client_id',''),**fields}
         if self.app.get('client_secret'):payload['client_secret']=self.app['client_secret']
         try:
-            response=requests.post('https://myanimelist.net/v1/oauth2/token',data=payload,timeout=25,allow_redirects=False)
+            response=_http_post('https://myanimelist.net/v1/oauth2/token',data=payload,timeout=25,allow_redirects=False)
             if response.status_code!=200:raise RuntimeError('MAL rejected sign-in. Check the application settings or sign in again.')
             result=response.json()
             return {'access_token':result['access_token'],'refresh_token':result['refresh_token'],'expires_at':time.time()+int(result.get('expires_in',3600))}
@@ -87,11 +107,11 @@ class MALBridge:
         if not path.startswith('/') or path.startswith('//'):raise RuntimeError('Invalid MAL request.')
         headers={'Authorization':'Bearer '+self._access(), 'Accept':'application/json'}
         try:
-            response=requests.request(method,'https://api.myanimelist.net/v2'+path,headers=headers,data=data,timeout=25,allow_redirects=False)
+            response=_http_request(method,'https://api.myanimelist.net/v2'+path,headers=headers,data=data,timeout=25,allow_redirects=False)
             if response.status_code==401:
                 self.account['expires_at']=0
                 headers['Authorization']='Bearer '+self._access(force=True)
-                response=requests.request(method,'https://api.myanimelist.net/v2'+path,headers=headers,data=data,timeout=25,allow_redirects=False)
+                response=_http_request(method,'https://api.myanimelist.net/v2'+path,headers=headers,data=data,timeout=25,allow_redirects=False)
             if response.status_code>=300:raise RuntimeError('MAL: HTTP %s'%response.status_code)
             return response.json()
         except RuntimeError:raise

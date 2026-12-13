@@ -13,6 +13,22 @@ from pathlib import Path
 from urllib.parse import urlencode, urlsplit, urljoin
 
 from curl_cffi import requests
+_ORIG_REQUESTS_REQUEST = requests.request
+_HTTP_LOCAL = threading.local()
+
+
+def _http_session():
+    session = getattr(_HTTP_LOCAL, "session", None)
+    if session is None:
+        session = requests.Session(impersonate="chrome")
+        _HTTP_LOCAL.session = session
+    return session
+
+
+def _http_request(method, url, **kwargs):
+    if requests.request is not _ORIG_REQUESTS_REQUEST:
+        return requests.request(method, url, **kwargs)
+    return _http_session().request(method, url, **kwargs)
 from anime_metadata import mal_anime, mal_image, image_url, score as valid_score
 
 
@@ -99,7 +115,7 @@ class ShikimoriBridge:
         # Forward credentials only between the explicitly verified RIP mirrors.
         kwargs.setdefault("impersonate", "chrome")
         for _ in range(3):
-            response = requests.request(method, self._host(provider) + path, allow_redirects=False, **kwargs)
+            response = _http_request(method, self._host(provider) + path, allow_redirects=False, **kwargs)
             if response.headers.get("cf-mitigated") == "challenge":
                 raise RuntimeError("Cloudflare is blocking the player's requests to Shikimori. Try again later or use another network for the player server.")
             if response.status_code not in (301, 302, 303, 307, 308):

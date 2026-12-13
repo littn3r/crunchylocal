@@ -19,6 +19,31 @@ from pathlib import Path
 from uuid import uuid4
 
 from curl_cffi import requests
+_ORIG_REQUESTS_GET = requests.get
+_ORIG_REQUESTS_REQUEST = requests.request
+_HTTP_LOCAL = threading.local()
+
+
+def _http_session():
+    """Return a per-thread HTTP session to reuse TCP/TLS connections."""
+    session = getattr(_HTTP_LOCAL, "session", None)
+    if session is None:
+        session = requests.Session(impersonate="chrome")
+        _HTTP_LOCAL.session = session
+    return session
+
+
+def _http_get(url, **kwargs):
+    if requests.get is not _ORIG_REQUESTS_GET:
+        kwargs.pop("stream", None)
+        return requests.get(url, **kwargs)
+    return _http_session().get(url, **kwargs)
+
+
+def _http_request(method, url, **kwargs):
+    if requests.request is not _ORIG_REQUESTS_REQUEST:
+        return requests.request(method, url, **kwargs)
+    return _http_session().request(method, url, **kwargs)
 from browser_bridge import BrowserBridge
 from browser_sessions import BrowserSessions
 from shiki import ShikimoriBridge
@@ -71,8 +96,8 @@ State = RequestState()
 
 def cr_request(method, path, headers=None, data=None, cookies=None):
     try:
-        response = requests.request(method, API + path, headers=headers or {}, data=data,
-                                    cookies=cookies or {}, impersonate="chrome", timeout=30)
+        response = _http_request(method, API + path, headers=headers or {}, data=data,
+                                 cookies=cookies or {}, impersonate="chrome", timeout=30)
     except Exception:
         raise RuntimeError("Could not connect to Crunchyroll.") from None
     if response.status_code >= 400:
@@ -627,9 +652,9 @@ class Handler(BaseHTTPRequestHandler):
             if not subtitle or not subtitle.get("url"):
                 raise RuntimeError("Subtitles not found.")
             url = safe_media_url(subtitle["url"])
-            response = requests.get(url, headers={"Authorization": "Bearer " + get_token(True),
-                                                  "Referer": "https://static.crunchyroll.com/"},
-                                    impersonate="chrome", timeout=30)
+            response = _http_get(url, headers={"Authorization": "Bearer " + get_token(True),
+                                              "Referer": "https://static.crunchyroll.com/"},
+                                 impersonate="chrome", timeout=30)
             if response.status_code != 200 or len(response.content) > 8 * 1024 * 1024:
                 raise RuntimeError("Could not load subtitles.")
             if subtitle.get("format", "").lower() == "vtt" or response.content.startswith(b"WEBVTT"):
@@ -650,7 +675,7 @@ class Handler(BaseHTTPRequestHandler):
                 payload = call_cr(parsed.path + ("?" + parsed.query if parsed.query else ""), authenticated=True, raw=True)
             else:
                 for _ in range(5):
-                    response = requests.get(url, impersonate="chrome", timeout=30, allow_redirects=False)
+                    response = _http_get(url, impersonate="chrome", timeout=30, allow_redirects=False)
                     if response.status_code in (301, 302, 303, 307, 308):
                         url = safe_media_url(urllib.parse.urljoin(url, response.headers.get("Location", "")))
                         continue
@@ -678,25 +703,55 @@ class Handler(BaseHTTPRequestHandler):
                     cookies = {"etp_rt": State.cookie}
                 if self.headers.get("Range"):
                     headers["Range"] = self.headers["Range"]
-                response = requests.get(url, headers=headers, cookies=cookies,
-                                        impersonate="chrome", timeout=30, allow_redirects=False)
-                if response.status_code in (301, 302, 303, 307, 308):
-                    url = safe_media_url(urllib.parse.urljoin(url, response.headers.get("Location", "")))
-                    continue
-                if response.status_code >= 400:
-                    raise RuntimeError("The video server returned HTTP %s." % response.status_code)
-                payload = response.content
-                if len(payload) > 32 * 1024 * 1024:
-                    raise RuntimeError("The video segment is too large.")
-                self.send_response(response.status_code)
-                self.send_header("Content-Type", response.headers.get("Content-Type", "application/octet-stream"))
-                self.send_header("Content-Length", str(len(payload)))
-                if response.headers.get("Content-Range"):
-                    self.send_header("Content-Range", response.headers["Content-Range"])
-                self.send_header("Cache-Control", "private, max-age=60")
-                self.end_headers()
-                self.wfile.write(payload)
-                break
+                response = _http_get(url, headers=headers, cookies=cookies,
+                                     impersonate="chrome", timeout=30, allow_redirects=False, stream=True)
+                try:
+                    if response.status_code in (301, 302, 303, 307, 308):
+                        url = safe_media_url(urllib.parse.urljoin(url, response.headers.get("Location", "")))
+                        continue
+                    if response.status_code >= 400:
+                        raise RuntimeError("The video server returned HTTP %s." % response.status_code)
+                    raw_length = response.headers.get("Content-Length")
+                    streamed = False
+                    if raw_length is not None and hasattr(response, "iter_content"):
+                        try:
+                            total = int(raw_length)
+                        except ValueError:
+                            total = -1
+                        if total < 0 or total > 32 * 1024 * 1024:
+                            raise RuntimeError("The video segment is too large.")
+                        self.send_response(response.status_code)
+                        self.send_header("Content-Type", response.headers.get("Content-Type", "application/octet-stream"))
+                        self.send_header("Content-Length", str(total))
+                        if response.headers.get("Content-Range"):
+                            self.send_header("Content-Range", response.headers["Content-Range"])
+                        self.send_header("Cache-Control", "private, max-age=60")
+                        self.end_headers()
+                        written = 0
+                        for chunk in response.iter_content(chunk_size=65536):
+                            if not chunk:
+                                continue
+                            written += len(chunk)
+                            if written > 32 * 1024 * 1024:
+                                raise RuntimeError("The video segment is too large.")
+                            self.wfile.write(chunk)
+                        streamed = True
+                    if not streamed:
+                        payload = response.content
+                        if len(payload) > 32 * 1024 * 1024:
+                            raise RuntimeError("The video segment is too large.")
+                        self.send_response(response.status_code)
+                        self.send_header("Content-Type", response.headers.get("Content-Type", "application/octet-stream"))
+                        self.send_header("Content-Length", str(len(payload)))
+                        if response.headers.get("Content-Range"):
+                            self.send_header("Content-Range", response.headers["Content-Range"])
+                        self.send_header("Cache-Control", "private, max-age=60")
+                        self.end_headers()
+                        self.wfile.write(payload)
+                    break
+                finally:
+                    if hasattr(response, "close"):
+                        response.close()
             else:
                 raise RuntimeError("Too many video stream redirects.")
         elif path == "/api/status":

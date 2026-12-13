@@ -7,6 +7,20 @@ from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 from curl_cffi import requests
+_ORIG_REQUESTS_GET = requests.get
+_HTTP_LOCAL = threading.local()
+
+def _http_session():
+    session = getattr(_HTTP_LOCAL, 'session', None)
+    if session is None:
+        session = requests.Session()
+        _HTTP_LOCAL.session = session
+    return session
+
+def _http_get(url, **kwargs):
+    if requests.get is not _ORIG_REQUESTS_GET:
+        return requests.get(url, **kwargs)
+    return _http_session().get(url, **kwargs)
 
 CACHE = {}
 MAL_DATA = {}
@@ -66,7 +80,7 @@ def jikan(path):
         delay=max(0,0.4-(time.monotonic()-JIKAN_LAST))
         if delay:time.sleep(delay)
         try:
-            response=requests.get('https://api.jikan.moe/v4/'+path,timeout=6)
+            response=_http_get('https://api.jikan.moe/v4/'+path,timeout=6)
             response.raise_for_status();return response.json()['data']
         except Exception:
             JIKAN_RETRY_AT=time.monotonic()+60
@@ -83,7 +97,7 @@ def mal_anime(shiki, anime_id):
     if client_id:
         try:
             fields='alternative_titles,start_date,synopsis,mean,genres,num_episodes,studios,status,media_type,average_episode_duration'
-            response=requests.get(f'https://api.myanimelist.net/v2/anime/{anime_id}',params={'fields':fields},
+            response=_http_get(f'https://api.myanimelist.net/v2/anime/{anime_id}',params={'fields':fields},
                                   headers={'X-MAL-CLIENT-ID':client_id},timeout=12)
             response.raise_for_status();official=response.json()
             if int(official.get('id') or 0)!=anime_id:raise ValueError('Anime ID mismatch')
@@ -159,7 +173,7 @@ def mal_character_rows(markup):
     return rows
 
 def mal_characters(anime_id):
-    response=requests.get(f'https://myanimelist.net/anime/{anime_id}/_/characters',impersonate='chrome',timeout=15)
+    response=_http_get(f'https://myanimelist.net/anime/{anime_id}/_/characters',impersonate='chrome',timeout=15)
     response.raise_for_status()
     if len(response.content)>6*1024*1024:raise ValueError('Character page is too large')
     rows=mal_character_rows(response.text)
@@ -186,7 +200,7 @@ def mal_portrait(character_id):
         if cached and cached[0]>time.time():return cached[1]
     source='';verified=False
     try:
-        response=requests.get(f'https://myanimelist.net/character/{character_id}',impersonate='chrome',timeout=6)
+        response=_http_get(f'https://myanimelist.net/character/{character_id}',impersonate='chrome',timeout=6)
         response.raise_for_status()
         if len(response.content)>6*1024*1024:raise ValueError('Character page is too large')
         meta=MALPortraitMeta();meta.feed(response.text)
@@ -331,7 +345,7 @@ def resolve_anime_id(shiki, series):
     client_id=(shiki.oauth_apps.get('mal') or {}).get('client_id')
     matches=[]
     if client_id:
-        response=requests.get('https://api.myanimelist.net/v2/anime',
+        response=_http_get('https://api.myanimelist.net/v2/anime',
             params={'q':str(series.get('title') or '')[:64],'limit':20,'fields':'alternative_titles,start_date'},
             headers={'X-MAL-CLIENT-ID':client_id},timeout=12)
         response.raise_for_status()
