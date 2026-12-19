@@ -4,12 +4,48 @@ const readline = require('readline');
 const crypto = require('crypto');
 
 if (process.env.CRUNCHY_LOCAL_USER_DATA) app.setPath('userData', process.env.CRUNCHY_LOCAL_USER_DATA);
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=512');
 app.setName('Crunchy Local Background');
 app.on('window-all-closed', () => {});
+
+const WINDOW_IDLE_MS = 2 * 60 * 1000;
+const PROCESS_IDLE_MS = 5 * 60 * 1000;
+const WINDOW_MAX_AGE_MS = 30 * 60 * 1000;
+const WINDOW_MAX_REQUESTS = 100;
 
 let window;
 let queue = Promise.resolve();
 let activePartition = '';
+let activeSession = null;
+let windowCreatedAt = 0;
+let windowRequests = 0;
+let lastActivity = Date.now();
+let pending = 0;
+let inFlight = 0;
+const configuredPartitions = new Set();
+
+function destroyApiWindow() {
+  if (window) {
+    if (!window.isDestroyed()) window.destroy();
+    window = null;
+  }
+  const prevSession = activeSession;
+  activeSession = null;
+  activePartition = '';
+  windowCreatedAt = 0;
+  windowRequests = 0;
+  if (prevSession) prevSession.clearCache().catch(() => {});
+}
+
+function destroyLogin(id, entry) {
+  logins.delete(id);
+  if (!entry) return;
+  if (entry.window && !entry.window.isDestroyed()) entry.window.destroy();
+  if (entry.session) {
+    entry.session.clearCache().catch(() => {});
+    entry.session.clearStorageData().catch(() => {});
+  }
+}
 
 async function handle(job) {
   if (!job || typeof job.id !== 'string' || !job.cookie || !job.script || !job.options) {
@@ -17,27 +53,40 @@ async function handle(job) {
   }
   const partition = 'crunchy-local-' + crypto.createHash('sha256').update(String(job.options.deviceId)).digest('hex').slice(0, 24);
   const browserSession = session.fromPartition(partition);
+  if (!configuredPartitions.has(partition)) {
+    configuredPartitions.add(partition);
+    browserSession.webRequest.onBeforeRequest((details, callback) => {
+      callback(details.resourceType === 'media' ? { cancel: true } : {});
+    });
+  }
   if (job.cookie) await browserSession.cookies.set({
     url: 'https://www.crunchyroll.com/', name: 'etp_rt', value: job.cookie,
     domain: '.crunchyroll.com', path: '/', secure: true, httpOnly: true,
   });
-  if (window && !window.isDestroyed() && activePartition !== partition) {
-    window.destroy();
-    window = null;
+  const expired = window && (Date.now() - windowCreatedAt > WINDOW_MAX_AGE_MS || windowRequests >= WINDOW_MAX_REQUESTS);
+  if (window && !window.isDestroyed() && (activePartition !== partition || expired)) {
+    destroyApiWindow();
   }
   if (!window || window.isDestroyed()) {
     activePartition = partition;
+    activeSession = browserSession;
+    windowCreatedAt = Date.now();
+    windowRequests = 0;
     window = new BrowserWindow({
-      show: false, width: 820, height: 560, paintWhenInitiallyHidden: true,
+      show: false, width: 820, height: 560, paintWhenInitiallyHidden: false,
       webPreferences: {
         partition, backgroundThrottling: true, contextIsolation: true,
         nodeIntegration: false, sandbox: true,
       },
     });
+    window.webContents.setAudioMuted(true);
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     window.webContents.setUserAgent(window.webContents.getUserAgent().replace(/ Electron\/[^ ]+/, ''));
+    window.webContents.on('render-process-gone', () => destroyApiWindow());
   }
+  windowRequests += 1;
   let timer;
+  let timedOut = false;
   try { return await Promise.race([
     (async () => {
       if (!window.webContents.getURL().startsWith('https://www.crunchyroll.com/')) {
@@ -45,8 +94,16 @@ async function handle(job) {
       }
       return window.webContents.executeJavaScript(`(${job.script})(${JSON.stringify(job.options)})`, true);
     })(),
-    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Crunchyroll request timed out.')), 35000); }),
-  ]); } finally { clearTimeout(timer); }
+    new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        reject(new Error('Crunchyroll request timed out.'));
+      }, 35000);
+    }),
+  ]); } catch (error) {
+    if (timedOut) destroyApiWindow();
+    throw error;
+  } finally { clearTimeout(timer); }
 }
 
 // Interactive authentication session streamed to the client without persisting credentials to disk.
@@ -58,18 +115,15 @@ function trustedLoginURL(url) {
 async function remoteLogin(job) {
   const now = Date.now();
   for (const [id, entry] of logins) {
-    if (now > entry.expires || entry.window.isDestroyed()) {
-      if (!entry.window.isDestroyed()) entry.window.destroy();
-      logins.delete(id);
-    }
+    if (now > entry.expires || entry.window.isDestroyed()) destroyLogin(id, entry);
   }
   let entry = logins.get(job.owner);
   if (job.action === 'login_cancel') {
-    if (entry) { entry.window.destroy(); logins.delete(job.owner); }
+    if (entry) destroyLogin(job.owner, entry);
     return {status: 'closed'};
   }
   if (job.action === 'login_start') {
-    if (entry) { entry.window.destroy(); logins.delete(job.owner); }
+    if (entry) destroyLogin(job.owner, entry);
     if (logins.size >= 3) throw Error('Other sign-in windows are currently open. Try again in a few minutes.');
     const partition = 'login-' + crypto.randomUUID();
     const browserSession = session.fromPartition(partition);
@@ -138,7 +192,7 @@ async function remoteLogin(job) {
   const cookies = await entry.session.cookies.get({url:'https://www.crunchyroll.com/',name:'etp_rt'});
   if (cookies[0]?.value) {
     const cookie = cookies[0].value;
-    entry.window.destroy(); logins.delete(job.owner);
+    destroyLogin(job.owner, entry);
     return {status:'connected',cookie};
   }
   if (entry.error) throw Error(entry.error);
@@ -160,15 +214,24 @@ async function remoteLogin(job) {
   return {status:needsInteraction || delayed ? 'interaction' : 'waiting',image:image.toDataURL(),width:390,height:680};
 }
 setInterval(() => {
+  const now = Date.now();
   for (const [id, entry] of logins) {
-    if (Date.now() > entry.expires) {if (!entry.window.isDestroyed()) entry.window.destroy();logins.delete(id);}
+    if (now > entry.expires || entry.window.isDestroyed()) destroyLogin(id, entry);
+  }
+  if (inFlight === 0 && pending === 0) {
+    if (window && now - lastActivity >= WINDOW_IDLE_MS) destroyApiWindow();
+    if (!window && logins.size === 0 && now - lastActivity >= PROCESS_IDLE_MS) app.quit();
   }
 },15000).unref();
 
 app.whenReady().then(() => {
   const lines = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   lines.on('line', (line) => {
+    pending += 1;
     queue = queue.then(async () => {
+      pending -= 1;
+      inFlight += 1;
+      lastActivity = Date.now();
       let id = '';
       try {
         const job = JSON.parse(line);
@@ -177,6 +240,9 @@ app.whenReady().then(() => {
         process.stdout.write(JSON.stringify({ id, result }) + '\n');
       } catch (error) {
         process.stdout.write(JSON.stringify({ id, error: String(error.message || error).slice(0, 240) }) + '\n');
+      } finally {
+        inFlight -= 1;
+        lastActivity = Date.now();
       }
     });
   });

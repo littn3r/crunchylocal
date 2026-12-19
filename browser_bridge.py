@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import select
+import signal
 import subprocess
 import tempfile
 import threading
@@ -72,11 +73,27 @@ class BrowserBridge:
         process, self.process = self.process, None
         if process:
             try:
-                process.stdin.close()
+                if process.stdin:
+                    process.stdin.close()
                 process.wait(timeout=2)
             except (BrokenPipeError, OSError, subprocess.TimeoutExpired):
-                process.kill()
-                process.wait(timeout=2)
+                if os.name == "posix":
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                else:
+                    process.kill()
+                try:
+                    process.wait(timeout=2)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+            finally:
+                if process.stdout:
+                    try:
+                        process.stdout.close()
+                    except OSError:
+                        pass
         if self.profile:
             self.profile.cleanup()
             self.profile = None
@@ -101,6 +118,7 @@ class BrowserBridge:
             arguments,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             text=True, bufsize=1, env=environment,
+            start_new_session=(os.name == "posix"),
         )
 
     def remote_login(self, owner, action, input=None):
